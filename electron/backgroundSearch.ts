@@ -39,6 +39,31 @@ const LOGIN_COOKIE_DOMAIN: Record<'jd' | 'taobao' | 'pdd', string> = {
   pdd: 'yangkeduo.com',
 };
 
+/**
+ * 各平台「只有登录后才会出现」的凭证 cookie。
+ * 实测未登录状态下各站点都会写一批标识 cookie（京东 __jdu/cud/QRCodeKey、
+ * 淘宝 cookie2/_tb_token_、拼多多 api_uid/dilx 等），这些绝不能作判据。
+ */
+const LOGIN_COOKIE_NAMES: Record<'jd' | 'taobao' | 'pdd', string[]> = {
+  jd: ['thor', 'pin', 'pt_key', 'pt_pin', 'pwdt_id'],
+  taobao: ['_l_g_', 'unb', 'sgcookie', 'lgc'],
+  pdd: ['PDDAccessToken', 'pdd_user_id', 'pdd_user_uin', 'dilx_pdd'],
+};
+
+/** 各平台登录后的页面强信号 */
+const LOGGED_IN_PAGE_MARKERS: Record<'jd' | 'taobao' | 'pdd', RegExp> = {
+  jd: /我的订单|我的京东|退出登录|京东会员|我的关注/,
+  taobao: /我的淘宝|已买到的宝贝|退出登录/,
+  pdd: /我的订单|个人中心|退出登录/,
+};
+
+/** 各平台未登录的页面特征（优先否决） */
+const LOGGED_OUT_PAGE_MARKERS: Record<'jd' | 'taobao' | 'pdd', RegExp> = {
+  jd: /请登录|扫码登录|密码登录|短信登录|立即注册/,
+  taobao: /亲，请登录|请先登录|免费注册/,
+  pdd: /手机登录|扫码登录|发送验证码|同意服务协议/,
+};
+
 let extractorSource: string | null = null;
 
 /** 读取随包解析脚本源码（打包态在 resources/extension/parsers/） */
@@ -238,25 +263,28 @@ export async function openPlatformLogin(
      * 淘宝/拼多多登录是「同页弹层」，URL 不会变化，只靠 URL 判断不出完成。
      * 用 cookie + 页面特征双重判定：登录凭证写入分区，或页面出现登录态标志。
      */
-    const LOGIN_COOKIE_NAMES = ['_l_g_', 'unb', 'sgcookie', 'lgc'];
+    /**
+     * 淘宝/拼多多/京东登录都可能是「同页弹层」，URL 不一定会变化。
+     * 用 cookie + 页面特征双重判定，且三平台各用各自的凭证清单，
+     * 避免把未登录时也会写入的标识 cookie（cookie2、api_uid 等）误判为已登录。
+     */
+    const cookieNames = LOGIN_COOKIE_NAMES[platform];
     const pageLooksLoggedIn = async (): Promise<boolean> => {
-      // cookie 是唯一可靠信号：只有真正登录后才会写入这些凭证。
-      // 注意 cookie2/_tb_token_ 未登录时也会写，不能作为依据。
+      // 1) cookie：只认登录后才写入的凭证
       try {
         const ck = await commerceSession().cookies.get({ domain: LOGIN_COOKIE_DOMAIN[platform] });
-        if (ck.some((c) => LOGIN_COOKIE_NAMES.includes(c.name))) return true;
+        if (ck.some((c) => cookieNames.includes(c.name))) return true;
       } catch {
         /* 忽略，继续看页面 */
       }
-      // 页面特征只作为补充，且要求强信号：明确出现用户昵称或退出入口
+      // 2) 页面：先否决未登录特征，再要求强信号
       try {
         return await win.webContents.executeJavaScript(
           `(() => {
             const body = document.body ? document.body.innerText : '';
-            // 未登录特征优先否决，避免登录弹层里的「免费注册」被误当成已登录
-            if (/亲，请登录|请先登录|免费注册/.test(body)) return false;
+            if (${LOGGED_OUT_PAGE_MARKERS[platform]}.test(body)) return false;
             return (
-              /我的淘宝|已买到的宝贝|退出登录|我的拼多多/.test(body) ||
+              ${LOGGED_IN_PAGE_MARKERS[platform]}.test(body) ||
               !!document.querySelector('a[href*="logout"], [class*="logout"]')
             );
           })()`,

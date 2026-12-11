@@ -20,7 +20,7 @@ import {
   type WebSearchProvider,
 } from '@shared/types';
 import { api, isMaskedSecretInput } from '../api';
-import { authorizeExtension } from '../extBridge';
+import { authorizeExtension, isDesktopApp, openExtensionAuthInBrowser } from '../extBridge';
 import { APP_VERSION } from '@shared/appMeta';
 
 interface SettingsDrawerProps {
@@ -144,6 +144,16 @@ export function SettingsDrawer({
     setAuthorizing(true);
     setStatusMsg('');
     try {
+      // 桌面窗口内没有扩展的 bridge.js，授权消息无人接收；改在浏览器页面里完成
+      if (isDesktopApp()) {
+        const opened = await openExtensionAuthInBrowser();
+        setStatusMsg(
+          opened.ok
+            ? '已用浏览器打开本地页面，请在浏览器窗口的「系统设置」里点「一键授权扩展连接」。'
+            : `无法自动打开浏览器：${opened.error || '请手动用 Edge 打开本地页面'}`
+        );
+        return;
+      }
       const { token, origin } = await api.getExtensionToken();
       if (!token) {
         setStatusMsg('当前为测试模式，无需授权扩展');
@@ -238,13 +248,19 @@ export function SettingsDrawer({
                 disabled={authorizing}
                 onClick={handleAuthorizeExtension}
               >
-                {authorizing ? '授权中...' : '一键授权扩展连接'}
+                {authorizing
+                  ? '处理中...'
+                  : isDesktopApp()
+                    ? '在浏览器中授权扩展'
+                    : '一键授权扩展连接'}
               </button>
               <button type="button" className="btn btn-sm btn-ghost" onClick={handleRotateAuthToken}>
                 轮换凭证
               </button>
               <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                同源网页自动无感配对；扩展首次使用需在此授权一次。轮换后所有扩展需重新授权。
+                {isDesktopApp()
+                  ? '扩展装在 Edge 里，需在浏览器页面完成授权；轮换凭证后也要重新授权。'
+                  : '同源网页自动无感配对；扩展首次使用需在此授权一次。轮换后所有扩展需重新授权。'}
               </span>
             </div>
           </div>

@@ -8,7 +8,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api } from '../api';
-import { authorizeExtension, detectExtension } from '../extBridge';
+import { authorizeExtension, isDesktopApp, openExtensionAuthInBrowser, detectExtension } from '../extBridge';
 
 const ONBOARD_KEY = 'pl_onboarded_v1';
 /** 阶段 3 上架后替换为真实的 Edge 加载项商店详情页 */
@@ -103,6 +103,16 @@ export function Onboarding({ onFinished }: OnboardingProps) {
     setBusy(true);
     setMsg('');
     try {
+      // 桌面窗口内没有扩展的 bridge.js，授权消息无人接收；改在浏览器页面里完成
+      if (isDesktopApp()) {
+        const opened = await openExtensionAuthInBrowser();
+        setMsg(
+          opened.ok
+            ? '已用浏览器打开本地页面，请在浏览器窗口的「系统设置」里点「一键授权扩展连接」，完成后继续下一步。'
+            : `无法自动打开浏览器：${opened.error || '请手动用 Edge 打开本地页面'}`
+        );
+        return;
+      }
       const { token, origin } = await api.getExtensionToken();
       if (!token) {
         setMsg('当前为测试模式，无需授权扩展');
@@ -235,7 +245,7 @@ export function Onboarding({ onFinished }: OnboardingProps) {
                 <FolderOpen size={14} /> 打开离线扩展文件夹
               </button>
               <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void handleAuthorize()}>
-                一键授权连接
+                {isDesktopApp() ? '在浏览器中授权' : '一键授权连接'}
               </button>
             </div>
           </div>

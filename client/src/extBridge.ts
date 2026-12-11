@@ -83,6 +83,38 @@ export function enrichSyncedSearchResult(
   };
 }
 
+/**
+ * 桌面应用窗口是 Electron webContents，不会加载 Edge 扩展的 content script（bridge.js）。
+ * 因此扩展授权必须在浏览器的本地页面里完成，不能直接在桌面窗口内点。
+ */
+export function isDesktopApp(): boolean {
+  const bridge = (
+    window as unknown as { plDesktop?: { isDesktop?: boolean } }
+  ).plDesktop;
+  return Boolean(bridge?.isDesktop);
+}
+
+/** 从桌面应用拉起系统浏览器打开本地 Web UI，供用户在浏览器页面里完成扩展授权 */
+export async function openExtensionAuthInBrowser(): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  const bridge = (
+    window as unknown as {
+      plDesktop?: {
+        openExternal?: (url: string) => Promise<{ ok: boolean; error?: string }>;
+      };
+    }
+  ).plDesktop;
+  if (!bridge?.openExternal) {
+    return {
+      ok: false,
+      error: '当前环境无法拉起浏览器，请手动用 Edge 打开本地页面',
+    };
+  }
+  return bridge.openExternal(window.location.origin);
+}
+
 let reqCounter = 1;
 
 function sendExtMessage<T = unknown>(

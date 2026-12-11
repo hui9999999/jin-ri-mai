@@ -122,6 +122,15 @@ export function TopBar({
               三平台搜同款
             </button>
           )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+            onClick={() => onQuickImport(query.trim())}
+          >
+            <Plus size={14} />
+            录入 / 识图
+          </button>
         </form>
 
         {dropdownOpen && !looksLikeLinkOrShare && (
@@ -238,16 +247,6 @@ export function TopBar({
         )}
       </div>
 
-      <div className="topbar-actions">
-        <button
-          type="button"
-          className="btn btn-primary btn-sm"
-          onClick={() => onQuickImport(query.trim())}
-        >
-          <Plus size={14} />
-          录入 / 识图
-        </button>
-      </div>
     </header>
   );
 }

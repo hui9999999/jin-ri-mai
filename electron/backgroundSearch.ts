@@ -238,26 +238,27 @@ export async function openPlatformLogin(
      * 淘宝/拼多多登录是「同页弹层」，URL 不会变化，只靠 URL 判断不出完成。
      * 用 cookie + 页面特征双重判定：登录凭证写入分区，或页面出现登录态标志。
      */
-    const LOGIN_COOKIE_NAMES = ['cookie2', '_l_g_', 'sgcookie', 'unb', '_tb_token_', 'thor', 'pt_key'];
+    const LOGIN_COOKIE_NAMES = ['_l_g_', 'unb', 'sgcookie', 'lgc'];
     const pageLooksLoggedIn = async (): Promise<boolean> => {
-      // 先看 cookie：登录成功的凭证会立刻写进分区，比 DOM 更可靠
+      // cookie 是唯一可靠信号：只有真正登录后才会写入这些凭证。
+      // 注意 cookie2/_tb_token_ 未登录时也会写，不能作为依据。
       try {
         const ck = await commerceSession().cookies.get({ domain: LOGIN_COOKIE_DOMAIN[platform] });
         if (ck.some((c) => LOGIN_COOKIE_NAMES.includes(c.name))) return true;
       } catch {
         /* 忽略，继续看页面 */
       }
+      // 页面特征只作为补充，且要求强信号：明确出现用户昵称或退出入口
       try {
         return await win.webContents.executeJavaScript(
           `(() => {
             const body = document.body ? document.body.innerText : '';
-            const markers = [
-              /我的淘宝|已买到的宝贝|退出登录|我的订单|我的拼多多|个人中心/.test(body),
-              /tb\\d{6,}|tb_\\w+/.test(body),
-              !!document.querySelector('[class*="userNick"], [class*="site-nav-login-info-nick"], [class*="nick"]'),
+            // 未登录特征优先否决，避免登录弹层里的「免费注册」被误当成已登录
+            if (/亲，请登录|请先登录|免费注册/.test(body)) return false;
+            return (
+              /我的淘宝|已买到的宝贝|退出登录|我的拼多多/.test(body) ||
               !!document.querySelector('a[href*="logout"], [class*="logout"]')
-            ];
-            return markers.some(Boolean);
+            );
           })()`,
           true
         );

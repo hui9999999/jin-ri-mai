@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
 import { startServer, type RunningServer } from '../server/start.js';
 
 const START_PORT = 3456;
@@ -121,6 +121,18 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     try {
+      // 桌面窗口内需要 bridge.js 才能搜同款/授权。Electron 可直接加载随包扩展，
+      // 这样用户不必再切到浏览器页面。失败只记日志，不影响本地比价主功能。
+      let extensionLoad = 'skipped';
+      try {
+        const ext = await session.defaultSession.loadExtension(extensionFolder());
+        extensionLoad = `${ext.name} (${ext.id})`;
+        console.log('[今日买] 已加载内置采集扩展:', ext.name, ext.id);
+      } catch (err) {
+        extensionLoad = `failed: ${err instanceof Error ? err.message : String(err)}`;
+        console.error('[今日买] 内置采集扩展加载失败:', err);
+      }
+
       running = await startServer({
         dataDir: dataDir(),
         clientDist: clientDist(),
@@ -167,12 +179,13 @@ if (!app.requestSingleInstanceLock()) {
           writeRuntimeState(true, {
             onboardingVisible: Boolean(probe.visible),
             onboardedBefore: probe.onboarded ?? null,
+            extensionLoad,
           });
           if (SMOKE) mainWindow?.close();
         })();
       });
 
-      writeRuntimeState(false);
+      writeRuntimeState(false, { extensionLoad });
       // 必须走同源 HTTP，不能用 file://：同源 Cookie 配对、Host/CORS 白名单、
       // 以及 bridge.js 的应用 Origin 判断都依赖 http://127.0.0.1:<port>
       await mainWindow.loadURL(`http://127.0.0.1:${running.port}/`);

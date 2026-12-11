@@ -255,7 +255,7 @@ async function priceLedgerExtractSearch(platform, options) {
     } else if (platform === 'taobao' || platform === 'tmall') {
       var tbCards = Array.from(
         document.querySelectorAll(
-          '[class*="doubleCardWrapper"], [class*="Card--doubleCardWrapper"], [class*="Content--content"] > div > a, .m-itemlist .item'
+          '[class*="doubleCardWrapper"], [class*="Card--doubleCardWrapper"], [class*="Content--content"] > div > a, .m-itemlist .item, [class*="boneClass_cardWrapper"], [class*="itemWrapper"]'
         )
       );
       var seenTb = {};
@@ -924,11 +924,24 @@ async function priceLedgerExtractSearch(platform, options) {
     var bodyText = (document.body && document.body.innerText ? document.body.innerText : '').slice(0, 1500);
     if (
       /passport\.jd\.com|plogin\.m\.jd\.com|login\.taobao\.com|login\.tmall\.com|login\.html|\/login\b/.test(href) ||
-      /请先登录|扫码登录|账号密码登录|手机验证码登录|点击登录|登录京东|京东登录|账户登录/.test(bodyText)
+      /请先登录|扫码登录|账号密码登录|手机验证码登录|点击登录|登录京东|京东登录|账户登录|亲，请登录|免费注册/.test(bodyText)
     ) {
       return {
         status: 'needs_login',
-        message: '当前平台跳转至登录页（' + location.hostname + '），请点击前往登录后重试。',
+        message: '当前平台需要登录后才能搜索（' + location.hostname + '），登录一次即可长期复用。',
+        items: [],
+      };
+    }
+
+    // 淘宝/天猫未登录时会一直停留在骨架屏（"加载中..."），商品列表不返回数据
+    if (
+      (platform === 'taobao' || platform === 'tmall') &&
+      /加载中/.test(bodyText) &&
+      document.querySelectorAll('[class*="boneClass_cardWrapper"]').length > 0
+    ) {
+      return {
+        status: 'needs_login',
+        message: '淘宝需要登录后才能加载商品（当前停留在加载骨架屏），登录一次即可长期复用。',
         items: [],
       };
     }

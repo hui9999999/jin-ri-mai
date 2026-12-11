@@ -152,10 +152,45 @@ export async function collectOrdersInBackground(
     // 页面内容异步渲染，且 orderSync.js 在导航后需要重新注入
     await new Promise((r) => setTimeout(r, 2500));
     await win.webContents.executeJavaScript(source, true).catch(() => {});
+    // 等页面充分渲染后再判定，避免重定向中途误判
     await new Promise((r) => setTimeout(r, 1500));
 
-    const current = win.webContents.getURL();
-    if (ORDER_LOGIN_HOSTS[platform].test(current)) {
+    // 判定逻辑：
+    //  1) 先看页面是否真的呈现登录态（有订单号/用户名/订单列表）—— 这是最强信号
+    //  2) 再看 URL 是否停在登录域 —— 仅在页面无登录态时才认定需要登录
+    // 只靠 URL 会误伤：淘宝订单页加载过程中会短暂经过 login 域再跳回。
+    const probe = async (): Promise<{
+      loggedIn: boolean;
+      orderCount: number;
+      url: string;
+    }> => {
+      const url = win.webContents.getURL();
+      const r = await win.webContents
+        .executeJavaScript(
+          `(() => {
+            const body = document.body ? document.body.innerText : '';
+            const hasOrderId = /(?:订单号|订单编号)[：:\\s]*\\d{8,}/.test(body);
+            const hasUser = /我的淘宝|已买到的宝贝|我的订单|我的京东|个人中心|退出登录/.test(body);
+            const hasLoginForm = /扫码登录|密码登录|手机登录|发送验证码|免费注册/.test(body);
+            return { hasOrderId, hasUser, hasLoginForm, len: body.length };
+          })()`,
+          true
+        )
+        .catch(() => ({ hasOrderId: false, hasUser: false, hasLoginForm: false, len: 0 }));
+      return {
+        loggedIn: Boolean(r.hasOrderId || (r.hasUser && !r.hasLoginForm)),
+        orderCount: r.hasOrderId ? 1 : 0,
+        url,
+      };
+    };
+
+    let p = await probe();
+    // 若既无登录态又停在登录域，再等一轮给重定向留时间
+    if (!p.loggedIn && ORDER_LOGIN_HOSTS[platform].test(p.url)) {
+      await new Promise((r) => setTimeout(r, 2500));
+      p = await probe();
+    }
+    if (!p.loggedIn && ORDER_LOGIN_HOSTS[platform].test(p.url)) {
       return { platform, ok: true, needsLogin: true, orders: [] };
     }
 

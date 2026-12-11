@@ -8,6 +8,7 @@ import {
   openPlatformLogin,
   searchInBackgroundWindow,
 } from './backgroundSearch.js';
+import { collectOrdersInBackground } from './orderSync.js';
 
 const START_PORT = 3456;
 const MAX_PORT_TRIES = 20;
@@ -129,8 +130,27 @@ ipcMain.handle(
   }
 );
 
-/** 查询各平台是否已有登录 cookie，用于界面提示 */
-ipcMain.handle('pl:platform-login-state', async () => {
+/**
+ * 桌面端订单/物流采集：后台打开各平台订单页，替代扩展的 chrome.tabs.query 方案。
+ * 结果直接回给前端，由前端调 /api/passive-logistics-sync 落库。
+ */
+ipcMain.handle(
+  'pl:collect-orders',
+  async (_event, payload: { platforms?: Array<'jd' | 'taobao' | 'pdd'> }) => {
+    const list = payload?.platforms?.length
+      ? payload.platforms
+      : (['jd', 'taobao', 'pdd'] as const);
+    const results = [];
+    for (const platform of list) {
+      if (!['jd', 'taobao', 'pdd'].includes(platform)) continue;
+      const r = await collectOrdersInBackground(platform, extensionFolder(), 'persist:pl-commerce');
+      results.push(r);
+    }
+    return { ok: true, results };
+  }
+);
+
+/** 查询各平台是否已有登录 cookie，用于界面提示 */ipcMain.handle('pl:platform-login-state', async () => {
   const [jd, taobao, pdd] = await Promise.all([
     hasPlatformCookies('jd'),
     hasPlatformCookies('taobao'),

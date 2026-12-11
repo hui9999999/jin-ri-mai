@@ -10,4 +10,5 @@ contextBridge.exposeInMainWorld('plDesktop', {
   searchInBackground: (payload) => ipcRenderer.invoke('pl:search-in-background', payload),
   openPlatformLogin: (payload) => ipcRenderer.invoke('pl:open-platform-login', payload),
   platformLoginState: () => ipcRenderer.invoke('pl:platform-login-state'),
+  collectOrders: (payload) => ipcRenderer.invoke('pl:collect-orders', payload),
 });

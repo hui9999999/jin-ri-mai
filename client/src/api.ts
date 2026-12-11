@@ -178,6 +178,16 @@ export const api = {
       method: 'POST',
     }),
 
+  /** 桌面端后台采集到的订单提交到服务端匹配 */
+  passiveLogisticsSync: (platform: string, orders: unknown[]) =>
+    request<{ matchedCount: number; updatedGroups: unknown[] }>(
+      '/api/passive-logistics-sync',
+      {
+        method: 'POST',
+        body: JSON.stringify({ platform, orders }),
+      }
+    ),
+
   upsertShipment: (
     groupId: string,
     payload: Partial<{

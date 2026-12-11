@@ -51,6 +51,7 @@ import {
   searchViaDesktop,
   openPlatformLogin,
   isDesktopApp,
+  collectOrdersViaDesktop,
   selectSkuViaExtension,
   setPassiveSyncViaExtension,
   subscribeExtEvents,
@@ -1135,7 +1136,25 @@ export function App() {
 
   const handleRefreshAllShipments = async () => {
     let extSyncRes: Awaited<ReturnType<typeof syncOpenOrderTabsViaExtension>> | null = null;
-    if (extensionReady) {
+    let desktopSynced = 0;
+    let desktopNeedsLogin: string[] = [];
+
+    // 桌面端：主进程后台打开各平台订单页采集（扩展的 tabs.query 在 Electron 不可用）
+    if (isDesktopApp()) {
+      const results = await collectOrdersViaDesktop().catch(() => null);
+      if (results) {
+        for (const r of results) {
+          if (r.needsLogin) {
+            desktopNeedsLogin.push(r.platform);
+            continue;
+          }
+          if (r.orders && r.orders.length > 0) {
+            const sync = await api.passiveLogisticsSync(r.platform, r.orders).catch(() => null);
+            if (sync?.matchedCount) desktopSynced += sync.matchedCount;
+          }
+        }
+      }
+    } else if (extensionReady) {
       extSyncRes = await syncOpenOrderTabsViaExtension();
     }
 
@@ -1145,7 +1164,19 @@ export function App() {
     if (selectedIdRef.current) {
       await loadDetail(selectedIdRef.current, sortByRef.current);
     }
-    if (res.alertsCreated.length > 0) {
+
+    if (desktopSynced > 0) {
+      setBannerNotice(
+        `已从订单页同步 ${desktopSynced} 条物流进度。` +
+          (desktopNeedsLogin.length
+            ? `（${desktopNeedsLogin.map((p) => PLATFORM_LABELS[p as 'jd'] ?? p).join('、')} 需先登录）`
+            : '')
+      );
+    } else if (desktopNeedsLogin.length > 0) {
+      setBannerNotice(
+        `订单同步需要登录：${desktopNeedsLogin.map((p) => PLATFORM_LABELS[p as 'jd'] ?? p).join('、')}。可在「三平台搜同款」页点对应平台的登录按钮完成一次登录。`
+      );
+    } else if (res.alertsCreated.length > 0) {
       setBannerNotice(
         `已巡检 ${res.checkedCount} 个在途运单，新增 ${res.alertsCreated.length} 条物流提醒（如：${res.alertsCreated[0].title}）。`
       );

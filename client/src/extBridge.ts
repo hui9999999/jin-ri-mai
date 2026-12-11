@@ -167,8 +167,34 @@ export async function openPlatformLogin(
   return bridge.openPlatformLogin({ platform: key, keyword });
 }
 
-/** 各平台是否已登录（依据采集分区里的 cookie） */
-export async function getPlatformLoginState(): Promise<{
+export interface DesktopOrderSyncOutcome {
+  platform: 'jd' | 'taobao' | 'pdd';
+  ok: boolean;
+  needsLogin: boolean;
+  orders: unknown[];
+  error?: string;
+}
+
+/**
+ * 桌面端订单采集：主进程后台打开订单页，替代扩展的 chrome.tabs.query。
+ * 不支持的平台（如纯网页环境）返回 null 由调用方回退扩展。
+ */
+export async function collectOrdersViaDesktop(): Promise<DesktopOrderSyncOutcome[] | null> {
+  const bridge = (
+    window as unknown as {
+      plDesktop?: {
+        collectOrders?: (p?: {
+          platforms?: string[];
+        }) => Promise<{ ok: boolean; results: DesktopOrderSyncOutcome[] }>;
+      };
+    }
+  ).plDesktop;
+  if (!bridge?.collectOrders) return null;
+  const res = await bridge.collectOrders();
+  return res?.results ?? null;
+}
+
+/** 各平台是否已登录（依据采集分区里的 cookie） */export async function getPlatformLoginState(): Promise<{
   jd: boolean;
   taobao: boolean;
   pdd: boolean;

@@ -1,0 +1,82 @@
+{
+  "name": "price-ledger",
+  "version": "1.0.0",
+  "description": "个人商品比价与到手价助手（京东 / 淘宝天猫 / 拼多多）",
+  "author": "今日买",
+  "type": "module",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,green \"tsx watch server/cli.ts\" \"vite\"",
+    "dev:server": "tsx watch server/cli.ts",
+    "dev:client": "vite",
+    "build": "vite build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build:icons": "node scripts/build-icons.mjs",
+    "dev:electron": "npm run build:electron && node scripts/run-electron.mjs",
+    "dist:win": "npm run build && npm run build:electron && node scripts/dist-win.mjs",
+    "start": "tsx server/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.15.3",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "concurrently": "^9.1.2",
+    "electron": "^35.7.5",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  },
+  "build": {
+    "appId": "com.jinrimai.app",
+    "productName": "今日买",
+    "asar": true,
+    "npmRebuild": false,
+    "files": [
+      "dist-electron/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/client",
+        "to": "client"
+      },
+      {
+        "from": "extension",
+        "to": "extension"
+      }
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "今日买-Setup.${ext}"
+    }
+  }
+}

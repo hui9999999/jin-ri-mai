@@ -1,0 +1,36 @@
+:root {
+  --bg-canvas: #F6F8F7;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EDF1EE;
+  --bg-hover: #F2F5F3;
+
+  --border: #DCE3DF;
+  --border-strong: #BFCAC4;
+
+  --ink-primary: #14221C;
+  --ink-secondary: #35473F;
+  --ink-muted: #56675F;
+
+  --accent-deal: #0D7A5F;
+  --accent-deal-hover: #0A634D;
+  --accent-deal-soft: #E7F4EF;
+
+  --accent-alert: #C93B2B;
+  --accent-alert-soft: #FBECEA;
+
+  --accent-amber: #B45309;
+  --accent-amber-soft: #FEF4E6;
+
+  --platform-jd: #D93628;
+  --platform-tmall: #B81D36;
+  --platform-taobao: #D46611;
+  --platform-pdd: #A62238;
+  --platform-other: #4B5E55;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+}

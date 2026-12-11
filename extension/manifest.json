@@ -1,0 +1,91 @@
+{
+  "manifest_version": 3,
+  "name": "今日买 · 三平台实时采集助手",
+  "version": "2.6.1",
+  "description": "复用你日常浏览器的真实登录态，支持京东/淘宝天猫/拼多多三平台并发搜同款及一键采集真实到手价到本地今日买。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "tabs",
+    "scripting",
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://*.jd.com/*",
+    "https://*.jd.hk/*",
+    "https://*.taobao.com/*",
+    "https://*.tmall.com/*",
+    "https://*.tmall.hk/*",
+    "https://*.yangkeduo.com/*",
+    "https://*.pinduoduo.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": ["bridge.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://item.jd.com/*",
+        "https://item.jd.hk/*",
+        "https://npcitem.jd.hk/*",
+        "https://item.taobao.com/*",
+        "https://detail.tmall.com/*",
+        "https://detail.tmall.hk/*",
+        "https://chaoshi.detail.tmall.com/*",
+        "https://mobile.yangkeduo.com/goods*",
+        "https://yangkeduo.com/goods*"
+      ],
+      "js": ["passive.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://order.jd.com/*",
+        "https://details.jd.com/*",
+        "https://buyertrade.taobao.com/*",
+        "https://trade.taobao.com/*",
+        "https://trade.tmall.com/*",
+        "https://wuliu.taobao.com/*",
+        "https://logistics.taobao.com/*",
+        "https://mobile.yangkeduo.com/orders*",
+        "https://mobile.yangkeduo.com/order*",
+        "https://mobile.yangkeduo.com/transac_wuliu*",
+        "https://mobile.yangkeduo.com/express*"
+      ],
+      "js": ["orderSync.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://mobile.yangkeduo.com/search_result*",
+        "https://yangkeduo.com/search_result*",
+        "https://search.jd.com/Search*",
+        "https://s.taobao.com/search*"
+      ],
+      "js": ["searchSync.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "采集到今日买",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  }
+}

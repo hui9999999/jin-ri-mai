@@ -1,0 +1,21 @@
+node_modules/
+dist/
+dist-electron/
+release/
+release-*/
+
+# 本地运行数据：账本数据库、浏览器登录态、鉴权 token 一律不入库
+data/
+!data/.gitkeep
+
+# 环境变量与本地配置
+.env
+.env.*
+!.env.example
+*.local
+
+*.log
+.DS_Store
+
+# WorkBuddy 工作区数据（非项目源码）
+.workbuddy/

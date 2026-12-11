@@ -1,0 +1,185 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { startServer, type RunningServer } from '../server/start.js';
+
+const START_PORT = 3456;
+const MAX_PORT_TRIES = 20;
+/** 无头自检模式：不显示窗口，页面加载完成后自动关窗，走完整的清理流程 */
+const SMOKE = process.env.PL_SMOKE === '1';
+
+let mainWindow: BrowserWindow | null = null;
+let running: RunningServer | null = null;
+let shuttingDown = false;
+
+/** 与 appId / productName 解耦，固定英文目录名，避免升级后路径漂移 */
+function dataDir(): string {
+  return path.join(app.getPath('appData'), 'JinRiMai');
+}
+
+/** 编译产物布局：dist-electron/main.cjs 与 dist/client 同处项目根 */
+function clientDist(): string {
+  // 打包后静态产物由 extraResources 放到 resources/client（真实文件），
+  // 让 express.static 直接服务，避开 asar 虚拟文件系统的兼容问题。
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'client')
+    : path.join(__dirname, '..', 'dist', 'client');
+}
+
+/** 记录实际端口与页面加载状态，便于诊断，也为后续扩展配对提供端口来源 */
+function writeRuntimeState(
+  pageLoaded: boolean,
+  extra?: Record<string, unknown>
+): void {
+  if (!running) return;
+  try {
+    fs.writeFileSync(
+      path.join(dataDir(), 'runtime.json'),
+      JSON.stringify(
+        {
+          port: running.port,
+          pageLoaded,
+          clientDist: clientDist(),
+          startedAt: new Date().toISOString(),
+          electron: process.versions.electron,
+          ...(extra ?? {}),
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+  } catch (err) {
+    console.error('写入运行状态失败', err);
+  }
+}
+
+/** 一键打开随包附带的离线扩展目录（开发态指向项目 extension/） */
+function extensionFolder(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'extension')
+    : path.join(__dirname, '..', 'extension');
+}
+
+ipcMain.handle('pl:open-extension-folder', async () => {
+  const dir = extensionFolder();
+  try {
+    const err = await shell.openPath(dir);
+    if (err) return { ok: false, error: err };
+    return { ok: true, path: dir };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+/** 用系统默认浏览器打开发布页；只允许 http/https，避免被页面借道打开本地文件 */
+ipcMain.handle('pl:open-external', async (_event, raw: unknown) => {
+  try {
+    const url = new URL(String(raw || ''));
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+      return { ok: false, error: '不允许打开非网页链接' };
+    }
+    await shell.openExternal(url.toString());
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+async function shutdown(): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (running) {
+    try {
+      await running.stop();
+    } catch (err) {
+      console.error('关闭本地服务失败', err);
+    }
+    running = null;
+  }
+  app.quit();
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+
+  app.on('before-quit', (event) => {
+    if (!shuttingDown) {
+      event.preventDefault();
+      void shutdown();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    try {
+      running = await startServer({
+        dataDir: dataDir(),
+        clientDist: clientDist(),
+        skipSeed: true,
+        port: START_PORT,
+        maxPortTries: MAX_PORT_TRIES,
+      });
+
+      mainWindow = new BrowserWindow({
+        width: 1280,
+        height: 840,
+        title: '今日买',
+        show: !SMOKE,
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          preload: path.join(__dirname, 'preload.cjs'),
+        },
+      });
+      mainWindow.on('closed', () => {
+        mainWindow = null;
+      });
+      mainWindow.webContents.on('did-finish-load', () => {
+        void (async () => {
+          let probe: { visible?: boolean; onboarded?: string | null } = {};
+          try {
+            // React 挂载是异步的，轮询等待首次渲染提交到 DOM
+            probe = (await mainWindow?.webContents.executeJavaScript(`
+              new Promise(function (resolve) {
+                var n = 0;
+                function check() {
+                  var el = document.querySelector('[aria-label="首次启动引导"]');
+                  if (el) return resolve({ visible: true, onboarded: localStorage.getItem('pl_onboarded_v1') });
+                  if (++n > 20) return resolve({ visible: false, onboarded: localStorage.getItem('pl_onboarded_v1') });
+                  setTimeout(check, 100);
+                }
+                check();
+              })
+            `)) as { visible?: boolean; onboarded?: string | null };
+          } catch {
+            /* 页面尚未就绪时忽略 */
+          }
+          writeRuntimeState(true, {
+            onboardingVisible: Boolean(probe.visible),
+            onboardedBefore: probe.onboarded ?? null,
+          });
+          if (SMOKE) mainWindow?.close();
+        })();
+      });
+
+      writeRuntimeState(false);
+      // 必须走同源 HTTP，不能用 file://：同源 Cookie 配对、Host/CORS 白名单、
+      // 以及 bridge.js 的应用 Origin 判断都依赖 http://127.0.0.1:<port>
+      await mainWindow.loadURL(`http://127.0.0.1:${running.port}/`);
+    } catch (err) {
+      console.error('今日买启动失败', err);
+      await shutdown();
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    void shutdown();
+  });
+}

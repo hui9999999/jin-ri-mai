@@ -1,0 +1,9 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+// 前端保持纯 Web（nodeIntegration:false / contextIsolation:true / sandbox:true），
+// 仅暴露这一条受控通道用于「一键打开离线扩展文件夹」。
+contextBridge.exposeInMainWorld('plDesktop', {
+  isDesktop: true,
+  openExtensionFolder: () => ipcRenderer.invoke('pl:open-extension-folder'),
+  openExternal: (url) => ipcRenderer.invoke('pl:open-external', url),
+});

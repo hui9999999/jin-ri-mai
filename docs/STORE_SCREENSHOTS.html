@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>今日买 · 功能截图集（Edge 加载项商店提交材料）</title>
+<style>
+  :root {
+    --ink: #14221C;
+    --muted: #56675F;
+    --line: #DCE3DF;
+    --green: #0D7A5F;
+    --soft: #E7F4EF;
+    --canvas: #F6F8F7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", system-ui, sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; }
+  header {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 28px 32px;
+    margin-bottom: 20px;
+  }
+  h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: .5px; }
+  .subtitle { margin: 0; color: var(--muted); font-size: 14px; }
+  .meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px 24px;
+    margin: 22px 0 0;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+  }
+  .meta div { font-size: 13px; }
+  .meta dt { color: var(--muted); font-size: 12px; margin-bottom: 2px; }
+  .meta dd { margin: 0; font-weight: 600; }
+  .note {
+    background: var(--soft);
+    border: 1px solid #BCE3D4;
+    border-radius: 12px;
+    padding: 18px 24px;
+    margin-bottom: 24px;
+    font-size: 13px;
+  }
+  .note h2 { font-size: 15px; margin: 0 0 8px; color: var(--green); }
+  .note ul { margin: 0; padding-left: 20px; }
+  .note li { margin: 3px 0; }
+  .section-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--muted);
+    margin: 32px 0 14px;
+    letter-spacing: 1px;
+  }
+  figure {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+    margin: 0 0 22px;
+  }
+  figure img {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #fff;
+  }
+  figcaption {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    padding: 14px 20px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .num {
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: var(--green);
+    color: #fff;
+    font-weight: 700;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .cap-title { font-weight: 700; }
+  .cap-note { color: var(--muted); }
+  .file { color: var(--muted); font-size: 12px; margin-left: auto; font-family: ui-monospace, Consolas, monospace; }
+  footer {
+    margin-top: 36px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  a { color: var(--green); }
+  @media print {
+    body { background: #fff; }
+    .wrap { max-width: none; padding: 0; }
+    header, .note { break-inside: avoid; }
+    figure { break-after: page; border: none; border-radius: 0; margin: 0; }
+    figcaption { border-top: none; }
+    .file { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>今日买 · 功能截图集</h1>
+  <p class="subtitle">Microsoft Edge 加载项商店提交材料 ｜ 23 张功能截图 ｜ 1280 × 800 PNG</p>
+  <dl class="meta">
+    <div><dt>应用名称</dt><dd>今日买</dd></div>
+    <div><dt>桌面应用版本</dt><dd>1.0.0</dd></div>
+    <div><dt>扩展名称 / 版本</dt><dd>今日买 · 三平台实时采集助手 / 2.6.1</dd></div>
+    <div><dt>截图规格</dt><dd>1280 × 800，PNG，23 张</dd></div>
+    <div><dt>数据来源</dt><dd>临时演示数据，非真实账本</dd></div>
+    <div><dt>隐私政策</dt><dd>PRIVACY_POLICY.md（随包附上）</dd></div>
+  </dl>
+</header>
+
+<section class="note">
+  <h2>提交说明</h2>
+  <ul>
+    <li>截图均为<strong>真实 Electron 桌面应用界面</strong>逐场景操作后捕获，非示意图、非合成图；使用临时演示数据生成，不含任何真实用户账本信息。</li>
+    <li>扩展在浏览器中工作，为桌面应用提供三平台实时采集能力；截图展示的是与之联动的桌面应用界面。</li>
+    <li>扩展会在您访问京东 / 淘宝天猫 / 拼多多的商品、搜索、订单与物流页面时读取页面展示的商品、价格、SKU、订单与物流状态；<strong>不会读取或上传账号密码、Cookie 内容或支付信息</strong>，详见随包隐私政策第三、五节。</li>
+    <li>数据仅存本机（<code>%APPDATA%\今日买\</code> 与浏览器 <code>chrome.storage.local</code>），无自建服务器、无追踪、无广告。</li>
+    <li>更新检查仓库已配置为 <code>hui9999999/jin-ri-mai</code>，发布页：<a href="https://github.com/hui9999999/jin-ri-mai/releases">github.com/hui9999999/jin-ri-mai/releases</a>。上架后仍需替换商店详情页链接（<code>EDGE_STORE_URL</code>）与隐私政策公开 URL，并建议重拍第 02 张。</li>
+  </ul>
+</section>
+
+<div class="section-title">首次启动引导</div>
+
+<figure><img loading="lazy" src="screenshots/01-onboarding-city.png" alt="首次启动引导 · 常驻城市"><figcaption><span class="num">01</span><span><span class="cap-title">首次启动引导 · 常驻城市</span><br><span class="cap-note">三步完成设置，数据只留在本机</span></span><span class="file">01-onboarding-city.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/02-onboarding-extension.png" alt="首次启动引导 · 浏览器扩展"><figcaption><span class="num">02</span><span><span class="cap-title">首次启动引导 · 浏览器扩展</span><br><span class="cap-note">安装扩展并完成一键授权连接</span></span><span class="file">02-onboarding-extension.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/03-onboarding-ai-key.png" alt="首次启动引导 · 可选 AI Key"><figcaption><span class="num">03</span><span><span class="cap-title">首次启动引导 · 可选 AI Key</span><br><span class="cap-note">AI 能力可选，不填也能比价盯盘</span></span><span class="file">03-onboarding-ai-key.png</span></figcaption></figure>
+
+<div class="section-title">比价与价格分析</div>
+
+<figure><img loading="lazy" src="screenshots/04-ledger-overview.png" alt="关注清单与真实到手价对比"><figcaption><span class="num">04</span><span><span class="cap-title">关注清单与真实到手价对比</span><br><span class="cap-note">一屏看清各渠道真实到手价</span></span><span class="file">04-ledger-overview.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/05-sort-unit-price.png" alt="按换算单价排序"><figcaption><span class="num">05</span><span><span class="cap-title">按换算单价排序</span><br><span class="cap-note">跨规格按单位价格公平比较</span></span><span class="file">05-sort-unit-price.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/06-only-diff.png" alt="仅看差异"><figcaption><span class="num">06</span><span><span class="cap-title">仅看差异</span><br><span class="cap-note">快速定位渠道差价</span></span><span class="file">06-only-diff.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/07-sku-filter.png" alt="按具体型号筛选报价"><figcaption><span class="num">07</span><span><span class="cap-title">按具体型号筛选报价</span><br><span class="cap-note">按型号分组，避免串款误比</span></span><span class="file">07-sku-filter.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/08-price-history-90d.png" alt="近 90 天价格走势"><figcaption><span class="num">08</span><span><span class="cap-title">近 90 天价格走势</span><br><span class="cap-note">价格历史与快照明细</span></span><span class="file">08-price-history-90d.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/09-net-price-trial.png" alt="到手价试算"><figcaption><span class="num">09</span><span><span class="cap-title">到手价试算</span><br><span class="cap-note">叠加优惠券与活动的试算器</span></span><span class="file">09-net-price-trial.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/10-add-offer.png" alt="添加报价"><figcaption><span class="num">10</span><span><span class="cap-title">添加报价</span><br><span class="cap-note">手动补充渠道报价</span></span><span class="file">10-add-offer.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/12-ai-deep-compare.png" alt="AI 深度对比"><figcaption><span class="num">11</span><span><span class="cap-title">AI 深度对比</span><br><span class="cap-note">多维度解读渠道差异</span></span><span class="file">12-ai-deep-compare.png</span></figcaption></figure>
+
+<div class="section-title">录入、搜索与 AI 助手</div>
+
+<figure><img loading="lazy" src="screenshots/11-ai-assistant.png" alt="AI 选购助手"><figcaption><span class="num">12</span><span><span class="cap-title">AI 选购助手</span><br><span class="cap-note">结合本地账本的自然语言建议</span></span><span class="file">11-ai-assistant.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/13-new-group.png" alt="新建比价组"><figcaption><span class="num">13</span><span><span class="cap-title">新建比价组</span><br><span class="cap-note">建立关注商品与目标价</span></span><span class="file">13-new-group.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/14-quick-import.png" alt="录入 / 识图导入"><figcaption><span class="num">14</span><span><span class="cap-title">录入 / 识图导入</span><br><span class="cap-note">粘贴链接、口令或截图快速录入</span></span><span class="file">14-quick-import.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/15-three-platform-search.png" alt="三平台搜同款"><figcaption><span class="num">15</span><span><span class="cap-title">三平台搜同款</span><br><span class="cap-note">京东 / 淘宝天猫 / 拼多多并排搜</span></span><span class="file">15-three-platform-search.png</span></figcaption></figure>
+
+<div class="section-title">提醒、物流与通道管理</div>
+
+<figure><img loading="lazy" src="screenshots/16-alerts-center.png" alt="提醒中心"><figcaption><span class="num">16</span><span><span class="cap-title">提醒中心</span><br><span class="cap-note">降价、达标与异常提醒</span></span><span class="file">16-alerts-center.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/17-logistics-center.png" alt="物流中心"><figcaption><span class="num">17</span><span><span class="cap-title">物流中心</span><br><span class="cap-note">订单匹配与物流状态跟踪</span></span><span class="file">17-logistics-center.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/18-capture-channel.png" alt="采集通道与风控状态"><figcaption><span class="num">18</span><span><span class="cap-title">采集通道与风控状态</span><br><span class="cap-note">通道状态、冷却与自动同步开关</span></span><span class="file">18-capture-channel.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/19-settings.png" alt="系统设置"><figcaption><span class="num">19</span><span><span class="cap-title">系统设置</span><br><span class="cap-note">本地配置、凭证轮换与检查更新</span></span><span class="file">19-settings.png</span></figcaption></figure>
+
+<div class="section-title">清单筛选与分组操作</div>
+
+<figure><img loading="lazy" src="screenshots/20-filter-reached.png" alt="达标筛选"><figcaption><span class="num">20</span><span><span class="cap-title">达标筛选</span><br><span class="cap-note">已达目标价的商品</span></span><span class="file">20-filter-reached.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/21-filter-purchased.png" alt="已购筛选"><figcaption><span class="num">21</span><span><span class="cap-title">已购筛选</span><br><span class="cap-note">已购商品归档视图</span></span><span class="file">21-filter-purchased.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/22-filter-avoid.png" alt="防坑筛选"><figcaption><span class="num">22</span><span><span class="cap-title">防坑筛选</span><br><span class="cap-note">高于防坑价的商品</span></span><span class="file">22-filter-avoid.png</span></figcaption></figure>
+<figure><img loading="lazy" src="screenshots/23-group-more-actions.png" alt="商品组更多操作"><figcaption><span class="num">23</span><span><span class="cap-title">商品组更多操作</span><br><span class="cap-note">分组管理与快捷操作</span></span><span class="file">23-group-more-actions.png</span></figcaption></figure>
+
+<footer>
+  今日买 · 功能截图集 ｜ 生成于 2026-12-11 ｜ 共 23 张，规格 1280 × 800 PNG ｜
+  详细权限与第三方联网说明见 <a href="PRIVACY_POLICY.md">PRIVACY_POLICY.md</a> ｜
+  机器可读清单见 <a href="screenshots/manifest.json">screenshots/manifest.json</a>
+</footer>
+
+</div>
+</body>
+</html>

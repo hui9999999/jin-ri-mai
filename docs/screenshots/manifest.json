@@ -1,0 +1,102 @@
+{
+  "generatedAt": "2026-12-11T03:25:06.660Z",
+  "size": "1280x800",
+  "source": "真实 Electron 界面 + 演示数据（非真实账本）",
+  "onboarding": [
+    {
+      "file": "01-onboarding-city.png",
+      "title": "首次启动引导 · 常驻城市"
+    },
+    {
+      "file": "02-onboarding-extension.png",
+      "title": "首次启动引导 · 浏览器扩展"
+    },
+    {
+      "file": "03-onboarding-ai-key.png",
+      "title": "首次启动引导 · 可选 AI Key"
+    }
+  ],
+  "scenes": [
+    {
+      "file": "04-ledger-overview.png",
+      "title": "关注清单总览与真实到手价对比"
+    },
+    {
+      "file": "05-sort-unit-price.png",
+      "title": "按换算单价排序"
+    },
+    {
+      "file": "06-only-diff.png",
+      "title": "仅看差异"
+    },
+    {
+      "file": "07-sku-filter.png",
+      "title": "按具体型号筛选报价"
+    },
+    {
+      "file": "08-price-history-90d.png",
+      "title": "近 90 天价格走势"
+    },
+    {
+      "file": "09-net-price-trial.png",
+      "title": "到手价试算"
+    },
+    {
+      "file": "10-add-offer.png",
+      "title": "添加报价"
+    },
+    {
+      "file": "11-ai-assistant.png",
+      "title": "AI 选购助手"
+    },
+    {
+      "file": "12-ai-deep-compare.png",
+      "title": "AI 深度对比"
+    },
+    {
+      "file": "13-new-group.png",
+      "title": "新建比价组"
+    },
+    {
+      "file": "14-quick-import.png",
+      "title": "录入 / 识图导入"
+    },
+    {
+      "file": "15-three-platform-search.png",
+      "title": "三平台搜同款"
+    },
+    {
+      "file": "16-alerts-center.png",
+      "title": "提醒中心"
+    },
+    {
+      "file": "17-logistics-center.png",
+      "title": "物流中心"
+    },
+    {
+      "file": "18-capture-channel.png",
+      "title": "采集通道与风控状态"
+    },
+    {
+      "file": "19-settings.png",
+      "title": "系统设置"
+    },
+    {
+      "file": "20-filter-reached.png",
+      "title": "达标筛选"
+    },
+    {
+      "file": "21-filter-purchased.png",
+      "title": "已购筛选"
+    },
+    {
+      "file": "22-filter-avoid.png",
+      "title": "防坑筛选"
+    },
+    {
+      "file": "23-group-more-actions.png",
+      "title": "商品组更多操作"
+    }
+  ],
+  "missedClicks": []
+}

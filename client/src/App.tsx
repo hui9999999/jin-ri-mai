@@ -36,6 +36,7 @@ import {
   type UserMemory,
   type WatchedOfferIndexItem,
 } from '@shared/types';
+import { filterAndEnrichSearchItems } from '@shared/searchFilter';
 import { api } from './api';
 import {
   clearExtCacheViaExtension,
@@ -47,6 +48,8 @@ import {
   openForegroundTabViaExtension,
   resetPlatformStatusViaExtension,
   searchViaExtension,
+  searchViaDesktop,
+  openPlatformLogin,
   selectSkuViaExtension,
   setPassiveSyncViaExtension,
   subscribeExtEvents,
@@ -514,6 +517,30 @@ export function App() {
 
       await Promise.all(
         platformsToFetch.map(async (plat) => {
+          // 桌面端优先用主进程隐藏窗口采集（Electron 无 chrome.tabs.create）
+          const deskRes = await searchViaDesktop(plat, clean).catch(() => ({
+            ok: false as const,
+            error: '桌面采集异常',
+          }));
+          if (searchSeqRef.current !== seq) return;
+
+          if (deskRes.ok && deskRes.result) {
+            const r = deskRes.result;
+            anyOk = true;
+            workingResults = mergePlatformResults(workingResults, [
+              {
+                platform: plat,
+                status: (r.status === 'tmall' ? 'ok' : r.status) as PlatformSearchResult['status'],
+                searchUrl: r.searchUrl,
+                message: r.message,
+                items: filterAndEnrichSearchItems(clean, r.items as never),
+              },
+            ]);
+            setLiveResults(workingResults);
+            setLoadingPlatforms((prev) => prev.filter((p) => p !== plat));
+            return;
+          }
+
           const extRes = await searchViaExtension(clean, [plat], forceRefresh);
           if (searchSeqRef.current !== seq) return;
           if (extRes.ok && extRes.results[0]) {
@@ -523,6 +550,8 @@ export function App() {
             setLiveResults(workingResults);
           } else if (extRes.error) {
             extErrors.push(extRes.error);
+          } else if (deskRes.error) {
+            extErrors.push(deskRes.error);
           }
           setLoadingPlatforms((prev) => prev.filter((p) => p !== plat));
         })
@@ -574,10 +603,31 @@ export function App() {
     }
   };
 
+  /** 桌面端：弹平台登录窗口，登录成功后自动重搜当前关键词 */
+  const handleLoginAndRetry = async (platform: Platform) => {
+    const clean = liveKeyword.trim();
+    if (!clean) return;
+    const res = await openPlatformLogin(platform);
+    if (!res.ok) {
+      setLiveExtNotice(res.error || '无法打开登录窗口');
+      return;
+    }
+    if (!res.loggedIn) {
+      setLiveExtNotice('登录窗口已关闭，未检测到登录完成。可再次点击「登录后自动重试」。');
+      return;
+    }
+    await handleLiveSearch(clean, true);
+  };
+
   const handleRetryPlatform = async (platform: Platform, resetGateFirst = false) => {
     const clean = liveKeyword.trim();
     if (!clean) return;
     if (!extensionReady) {
+      // 桌面端内置采集不依赖浏览器扩展，直接重搜
+      if ((window as unknown as { plDesktop?: { isDesktop?: boolean } }).plDesktop?.isDesktop) {
+        await handleLiveSearch(clean, true);
+        return;
+      }
       setLiveExtNotice('未检测到浏览器扩展，请先加载并启用扩展后再重试。');
       return;
     }
@@ -1707,6 +1757,7 @@ export function App() {
                 const ok = await openForegroundTabViaExtension(url);
                 if (!ok) window.open(url, '_blank', 'noreferrer');
               }}
+              onLoginAndRetry={handleLoginAndRetry}
               onBack={() => setActivePage('ledger')}
               onOpenExtensionGuide={() => setActivePage('extension')}
               onMergeItems={handleMergeItems}

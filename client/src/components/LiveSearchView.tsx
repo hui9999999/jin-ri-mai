@@ -45,6 +45,8 @@ interface LiveSearchViewProps {
   onResetPlatformStatus: (platform: 'jd' | 'taobao' | 'pdd' | 'all') => Promise<void>;
   onTogglePassiveSync: (enabled: boolean) => Promise<void>;
   onOpenPlatformTab: (url: string) => Promise<void>;
+  /** 桌面端：弹出平台登录窗口，成功后自动重试该平台 */
+  onLoginAndRetry: (platform: Platform) => Promise<void>;
   onBack?: () => void;
   onOpenExtensionGuide: () => void;
   onQuickAddItem?: (item: LiveSearchItem) => Promise<void>;
@@ -151,6 +153,7 @@ export function LiveSearchView({
   onResetPlatformStatus,
   onTogglePassiveSync,
   onOpenPlatformTab,
+  onLoginAndRetry,
   onBack,
   onOpenExtensionGuide,
   onQuickAddItem,
@@ -164,6 +167,10 @@ export function LiveSearchView({
   const [showFilteredMap, setShowFilteredMap] = useState<Record<string, boolean>>({});
   const [expandedColMap, setExpandedColMap] = useState<Record<string, boolean>>({});
   const [selectedMap, setSelectedMap] = useState<Record<string, LiveSearchItem>>({});
+
+  const isDesktopEnv = Boolean(
+    (window as unknown as { plDesktop?: { isDesktop?: boolean } }).plDesktop?.isDesktop
+  );
 
   useEffect(() => {
     setExpandedColMap({});
@@ -851,7 +858,16 @@ export function LiveSearchView({
                           )}
                         </div>
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          {col.searchUrl &&
+                          {isDesktopEnv && col.message?.includes('登录') ? (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => void onLoginAndRetry(key)}
+                            >
+                              登录{label}后自动重试
+                            </button>
+                          ) : (
+                            col.searchUrl &&
                             (extensionReady ? (
                               <button
                                 type="button"
@@ -871,7 +887,8 @@ export function LiveSearchView({
                                 {col.message?.includes('访问频控') ? '去平台页确认' : '前往完成登录/验证'}
                                 <ExternalLink size={12} />
                               </a>
-                            ))}
+                            ))
+                          )}
                           <button
                             type="button"
                             className="btn btn-sm"

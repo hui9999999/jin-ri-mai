@@ -7,4 +7,7 @@ contextBridge.exposeInMainWorld('plDesktop', {
   openExtensionFolder: () => ipcRenderer.invoke('pl:open-extension-folder'),
   getExtensionFolder: () => ipcRenderer.invoke('pl:get-extension-folder'),
   openExternal: (url) => ipcRenderer.invoke('pl:open-external', url),
+  searchInBackground: (payload) => ipcRenderer.invoke('pl:search-in-background', payload),
+  openPlatformLogin: (payload) => ipcRenderer.invoke('pl:open-platform-login', payload),
+  platformLoginState: () => ipcRenderer.invoke('pl:platform-login-state'),
 });

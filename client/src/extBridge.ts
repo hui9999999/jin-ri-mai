@@ -115,6 +115,73 @@ export async function openExtensionAuthInBrowser(): Promise<{
   return bridge.openExternal(window.location.origin);
 }
 
+/**
+ * 桌面端后台采集：Electron 不支持 chrome.tabs.create，
+ * 由主进程用隐藏窗口打开搜索页并注入解析脚本，用户全程无感知。
+ */
+export interface DesktopSearchResult {
+  status: string;
+  message?: string;
+  items: PlatformSearchResult['items'];
+  searchUrl: string;
+}
+
+export async function searchViaDesktop(
+  platform: Platform,
+  keyword: string
+): Promise<{ ok: boolean; result?: DesktopSearchResult; error?: string }> {
+  const bridge = (
+    window as unknown as {
+      plDesktop?: {
+        searchInBackground?: (p: {
+          platform: Platform;
+          keyword: string;
+        }) => Promise<{ ok: boolean; result?: DesktopSearchResult; error?: string }>;
+      };
+    }
+  ).plDesktop;
+  if (!bridge?.searchInBackground) return { ok: false, error: '当前环境不支持后台采集' };
+  const key = (platform === 'tmall' ? 'taobao' : platform) as 'jd' | 'taobao' | 'pdd';
+  return bridge.searchInBackground({ platform: key, keyword });
+}
+
+/** 弹出平台登录窗口（桌面端），完成后调用方重新搜索 */
+export async function openPlatformLogin(
+  platform: Platform
+): Promise<{ ok: boolean; loggedIn: boolean; error?: string }> {
+  const bridge = (
+    window as unknown as {
+      plDesktop?: {
+        openPlatformLogin?: (p: {
+          platform: Platform;
+        }) => Promise<{ ok: boolean; loggedIn: boolean; error?: string }>;
+      };
+    }
+  ).plDesktop;
+  if (!bridge?.openPlatformLogin) {
+    return { ok: false, loggedIn: false, error: '当前环境不支持应用内登录' };
+  }
+  const key = (platform === 'tmall' ? 'taobao' : platform) as 'jd' | 'taobao' | 'pdd';
+  return bridge.openPlatformLogin({ platform: key });
+}
+
+/** 各平台是否已登录（依据采集分区里的 cookie） */
+export async function getPlatformLoginState(): Promise<{
+  jd: boolean;
+  taobao: boolean;
+  pdd: boolean;
+} | null> {
+  const bridge = (
+    window as unknown as {
+      plDesktop?: {
+        platformLoginState?: () => Promise<{ jd: boolean; taobao: boolean; pdd: boolean }>;
+      };
+    }
+  ).plDesktop;
+  if (!bridge?.platformLoginState) return null;
+  return bridge.platformLoginState();
+}
+
 let reqCounter = 1;
 
 function sendExtMessage<T = unknown>(

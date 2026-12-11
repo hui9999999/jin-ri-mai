@@ -2,6 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, Menu, session, shell } from 'electron';
 import { startServer, type RunningServer } from '../server/start.js';
+import {
+  buildSearchUrl,
+  hasPlatformCookies,
+  openPlatformLogin,
+  searchInBackgroundWindow,
+} from './backgroundSearch.js';
 
 const START_PORT = 3456;
 const MAX_PORT_TRIES = 20;
@@ -63,6 +69,69 @@ function extensionFolder(): string {
 
 /** 供前端显示随包扩展目录的真实路径（打包态 resources/extension，开发态项目 extension/） */
 ipcMain.handle('pl:get-extension-folder', () => extensionFolder());
+
+/**
+ * 桌面端后台采集单个平台。Electron 不支持 chrome.tabs.create，
+ * 扩展的搜索链路在应用内跑不通，改由主进程隐藏窗口完成。
+ */
+ipcMain.handle(
+  'pl:search-in-background',
+  async (
+    _event,
+    payload: { platform: 'jd' | 'taobao' | 'pdd'; keyword: string }
+  ) => {
+    const platform = payload?.platform;
+    const keyword = String(payload?.keyword ?? '').trim();
+    if (!platform || !keyword) {
+      return { ok: false, error: '缺少平台或关键词' };
+    }
+    if (!['jd', 'taobao', 'pdd'].includes(platform)) {
+      return { ok: false, error: '不支持的平台' };
+    }
+    try {
+      const url = buildSearchUrl(platform, keyword);
+      const result = await searchInBackgroundWindow(platform, keyword, url, {
+        extensionDir: extensionFolder(),
+      });
+      return { ok: true, result };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+);
+
+/** 弹出平台登录窗口，完成后由前端触发重新搜索 */
+ipcMain.handle(
+  'pl:open-platform-login',
+  async (_event, payload: { platform: 'jd' | 'taobao' | 'pdd' }) => {
+    const platform = payload?.platform;
+    if (!platform || !['jd', 'taobao', 'pdd'].includes(platform)) {
+      return { ok: false, loggedIn: false, error: '不支持的平台' };
+    }
+    try {
+      return await openPlatformLogin(platform, mainWindow);
+    } catch (err) {
+      return {
+        ok: false,
+        loggedIn: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+);
+
+/** 查询各平台是否已有登录 cookie，用于界面提示 */
+ipcMain.handle('pl:platform-login-state', async () => {
+  const [jd, taobao, pdd] = await Promise.all([
+    hasPlatformCookies('jd'),
+    hasPlatformCookies('taobao'),
+    hasPlatformCookies('pdd'),
+  ]);
+  return { jd, taobao, pdd };
+});
 
 ipcMain.handle('pl:open-extension-folder', async () => {
   const dir = extensionFolder();

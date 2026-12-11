@@ -21,7 +21,7 @@
 
 ## 下载与安装
 
-Windows x64 安装包请到 [Releases](https://github.com/hui9999999/jin-ri-mai/releases) 下载 `今日买-Setup.exe`。
+Windows x64 安装包请到 [Releases](https://github.com/hui9999999/jin-ri-mai/releases) 下载 `-Setup.exe`。
 
 - 安装包**未签名**，SmartScreen 可能提示风险：选择「更多信息 → 仍要运行」；如仍有顾虑可从源码自行构建
 - 安装目录可自选；卸载不会删除账本（为覆盖升级保留），彻底清理需手动移除 `%APPDATA%\今日买\`

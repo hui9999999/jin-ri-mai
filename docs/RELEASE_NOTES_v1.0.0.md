@@ -8,7 +8,7 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `今日买-Setup.exe` | Windows x64 安装包（NSIS，约 89 MB） |
+| `-Setup.exe` | Windows x64 安装包（NSIS，约 89 MB） |
 
 SHA-256：`800ec95c19e73ee47747aa6d6a179c0836fd94c09f9250bcd52ac9c23b352f15`
 
@@ -29,7 +29,7 @@ SHA-256：`800ec95c19e73ee47747aa6d6a179c0836fd94c09f9250bcd52ac9c23b352f15`
 
 ## 首次使用
 
-1. 下载并运行 `今日买-Setup.exe`，安装目录可自选
+1. 下载并运行 `-Setup.exe`，安装目录可自选
 2. 首次启动会进入 3 步引导：**常驻城市 → 浏览器扩展 → 可选 AI Key**（随时可在设置里改）
 3. 扩展安装：商店页尚在提交中；当前可在「设置 → 采集通道 → 打开离线扩展文件夹」中打开安装包自带的扩展目录，再到浏览器扩展管理页选择「加载已解压的扩展程序」，最后回到应用点「一键授权连接」
 
@@ -54,7 +54,7 @@ SHA-256：`800ec95c19e73ee47747aa6d6a179c0836fd94c09f9250bcd52ac9c23b352f15`
 
 - 问题反馈：<https://github.com/hui9999999/jin-ri-mai/issues>
 - 功能截图：<https://github.com/hui9999999/jin-ri-mai/tree/main/docs/screenshots>
-- 图集文档：`docs/STORE_SCREENSHOTS.html`
+- 图集文档：<https://github.com/hui9999999/jin-ri-mai/blob/main/docs/STORE_SCREENSHOTS.html>
 
 ## 开发者
 

@@ -32,6 +32,13 @@ const LOGIN_HOSTS: Record<'jd' | 'taobao' | 'pdd', string[]> = {
 /** 风控 / 人机验证页：仍需用户手动处理后才能离开 */
 const RISK_PATTERNS = /risk_handler|privatedomain|punish|captcha|baxia|verify|安全验证|人机验证/;
 
+/** 各平台登录凭证所在的 cookie 域 */
+const LOGIN_COOKIE_DOMAIN: Record<'jd' | 'taobao' | 'pdd', string> = {
+  jd: 'jd.com',
+  taobao: 'taobao.com',
+  pdd: 'yangkeduo.com',
+};
+
 let extractorSource: string | null = null;
 
 /** 读取随包解析脚本源码（打包态在 resources/extension/parsers/） */
@@ -216,16 +223,67 @@ export async function openPlatformLogin(
     let settled = false;
     let sawLoginPage = false;
     let successTimer: NodeJS.Timeout | null = null;
+    let poller: NodeJS.Timeout | null = null;
 
     const finish = (result: { ok: boolean; loggedIn: boolean; error?: string }) => {
       if (settled) return;
       settled = true;
       if (successTimer) clearTimeout(successTimer);
+      if (poller) clearInterval(poller);
       if (!win.isDestroyed()) win.destroy();
       resolve(result);
     };
 
-    // 离开登录/风控页并停留在业务页 → 视为登录成功
+    /**
+     * 淘宝/拼多多登录是「同页弹层」，URL 不会变化，只靠 URL 判断不出完成。
+     * 用 cookie + 页面特征双重判定：登录凭证写入分区，或页面出现登录态标志。
+     */
+    const LOGIN_COOKIE_NAMES = ['cookie2', '_l_g_', 'sgcookie', 'unb', '_tb_token_', 'thor', 'pt_key'];
+    const pageLooksLoggedIn = async (): Promise<boolean> => {
+      // 先看 cookie：登录成功的凭证会立刻写进分区，比 DOM 更可靠
+      try {
+        const ck = await commerceSession().cookies.get({ domain: LOGIN_COOKIE_DOMAIN[platform] });
+        if (ck.some((c) => LOGIN_COOKIE_NAMES.includes(c.name))) return true;
+      } catch {
+        /* 忽略，继续看页面 */
+      }
+      try {
+        return await win.webContents.executeJavaScript(
+          `(() => {
+            const body = document.body ? document.body.innerText : '';
+            const markers = [
+              /我的淘宝|已买到的宝贝|退出登录|我的订单|我的拼多多|个人中心/.test(body),
+              /tb\\d{6,}|tb_\\w+/.test(body),
+              !!document.querySelector('[class*="userNick"], [class*="site-nav-login-info-nick"], [class*="nick"]'),
+              !!document.querySelector('a[href*="logout"], [class*="logout"]')
+            ];
+            return markers.some(Boolean);
+          })()`,
+          true
+        );
+      } catch {
+        return false;
+      }
+    };
+
+    // 轮询检测登录态：比监听 URL 更可靠，弹层登录也能感知
+    poller = setInterval(async () => {
+      if (settled) return;
+      const current = win.webContents.getURL();
+      if (!current.startsWith('http')) return;
+      if (loginHosts.some((h) => current.includes(h)) || RISK_PATTERNS.test(current)) {
+        sawLoginPage = true;
+        return;
+      }
+      if (await pageLooksLoggedIn()) {
+        // cookie 已落盘即可关闭；但先留一点时间让商品列表开始渲染，
+        // 后续隐藏窗口直接加载时能更快出数据
+        await new Promise((r) => setTimeout(r, 1200));
+        finish({ ok: true, loggedIn: true });
+      }
+    }, 1500);
+
+    // 离开登录/风控页并停在业务页时，再补一次检测（兜底）
     const checkNavigated = () => {
       if (settled) return;
       const current = win.webContents.getURL();
@@ -240,10 +298,13 @@ export async function openPlatformLogin(
         }
         return;
       }
-      // 只在「确实经历过登录/风控页」后回到业务页才判定成功，
-      // 避免把最初的搜索页加载误判为登录完成
+      // 只有确实经历过登录/风控页，才在回到业务页后做延迟确认
       if (sawLoginPage && !successTimer) {
-        successTimer = setTimeout(() => finish({ ok: true, loggedIn: true }), 1800);
+        successTimer = setTimeout(() => {
+          void pageLooksLoggedIn().then((ok) => {
+            if (ok) finish({ ok: true, loggedIn: true });
+          });
+        }, 1500);
       }
     };
 
@@ -253,6 +314,7 @@ export async function openPlatformLogin(
       if (settled) return;
       settled = true;
       if (successTimer) clearTimeout(successTimer);
+      if (poller) clearInterval(poller);
       resolve({ ok: true, loggedIn: sawLoginPage });
     });
 

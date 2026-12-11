@@ -50,6 +50,7 @@ import {
   searchViaExtension,
   searchViaDesktop,
   openPlatformLogin,
+  isDesktopApp,
   selectSkuViaExtension,
   setPassiveSyncViaExtension,
   subscribeExtEvents,
@@ -495,12 +496,13 @@ export function App() {
         }
       }
 
-      if (!extensionReady) {
+      // 桌面端由主进程隐藏窗口采集，不依赖浏览器扩展，无需此项检查
+      if (!extensionReady && !isDesktopApp()) {
         if (seededResults.length === 0) {
           setLiveResults([]);
         }
         setLiveExtNotice(
-          '采集扩展尚未就绪。桌面版会自动加载内置扩展；若刚升级或扩展被禁用，请点「刷新页面」重试。也可到「采集通道」检查扩展状态。'
+          '采集扩展尚未就绪。请先点击「浏览器扩展 · 去安装/启用」加载扩展，或刷新页面后重试。'
         );
         return;
       }
@@ -526,21 +528,26 @@ export function App() {
 
           if (deskRes.ok && deskRes.result) {
             const r = deskRes.result;
-            anyOk = true;
+            const mappedStatus = (r.status === 'tmall' ? 'ok' : r.status) as PlatformSearchResult['status'];
+            // 桌面采集拿到任何明确结论（有结果 / 需登录 / 空）都以其为准，
+            // 不再回退到浏览器扩展，避免「拒绝来自非授信页面」这类无效报错。
             workingResults = mergePlatformResults(workingResults, [
               {
                 platform: plat,
-                status: (r.status === 'tmall' ? 'ok' : r.status) as PlatformSearchResult['status'],
+                status: mappedStatus,
                 searchUrl: r.searchUrl,
                 message: r.message,
                 items: filterAndEnrichSearchItems(clean, r.items as never),
               },
             ]);
             setLiveResults(workingResults);
+            if (mappedStatus === 'ok') anyOk = true;
+            else if (r.message) extErrors.push(r.message);
             setLoadingPlatforms((prev) => prev.filter((p) => p !== plat));
             return;
           }
 
+          // 桌面采集不可用（非桌面环境或通道异常）时才走浏览器扩展
           const extRes = await searchViaExtension(clean, [plat], forceRefresh);
           if (searchSeqRef.current !== seq) return;
           if (extRes.ok && extRes.results[0]) {
@@ -586,6 +593,16 @@ export function App() {
         return;
       }
 
+      // 桌面端采集已给出各平台结论（如需登录），错误信息已展示在对应平台卡里。
+      // 「拒绝来自非授信页面的请求」属于扩展未配对产生的噪音，桌面端不再横幅提示。
+      if (isDesktopApp()) {
+        const meaningful = extErrors.find(
+          (e) => !/拒绝来自非授信页面|扩展响应超时|未检测到/i.test(e)
+        );
+        if (meaningful) setLiveExtNotice(meaningful);
+        return;
+      }
+
       setLiveExtNotice(
         extErrors[0] || '未能从浏览器扩展获取搜索结果，请确认扩展已启用后重试。'
       );
@@ -607,7 +624,7 @@ export function App() {
   const handleLoginAndRetry = async (platform: Platform) => {
     const clean = liveKeyword.trim();
     if (!clean) return;
-    const res = await openPlatformLogin(platform);
+    const res = await openPlatformLogin(platform, clean);
     if (!res.ok) {
       setLiveExtNotice(res.error || '无法打开登录窗口');
       return;

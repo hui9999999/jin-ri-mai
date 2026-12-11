@@ -106,13 +106,19 @@ ipcMain.handle(
 /** 弹出平台登录窗口，完成后由前端触发重新搜索 */
 ipcMain.handle(
   'pl:open-platform-login',
-  async (_event, payload: { platform: 'jd' | 'taobao' | 'pdd' }) => {
+  async (
+    _event,
+    payload: { platform: 'jd' | 'taobao' | 'pdd'; keyword?: string }
+  ) => {
     const platform = payload?.platform;
     if (!platform || !['jd', 'taobao', 'pdd'].includes(platform)) {
       return { ok: false, loggedIn: false, error: '不支持的平台' };
     }
     try {
-      return await openPlatformLogin(platform, mainWindow);
+      const searchUrl = payload.keyword
+        ? buildSearchUrl(platform, String(payload.keyword))
+        : undefined;
+      return await openPlatformLogin(platform, mainWindow, searchUrl);
     } catch (err) {
       return {
         ok: false,

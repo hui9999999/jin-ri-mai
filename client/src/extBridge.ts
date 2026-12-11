@@ -147,13 +147,15 @@ export async function searchViaDesktop(
 
 /** 弹出平台登录窗口（桌面端），完成后调用方重新搜索 */
 export async function openPlatformLogin(
-  platform: Platform
+  platform: Platform,
+  keyword?: string
 ): Promise<{ ok: boolean; loggedIn: boolean; error?: string }> {
   const bridge = (
     window as unknown as {
       plDesktop?: {
         openPlatformLogin?: (p: {
           platform: Platform;
+          keyword?: string;
         }) => Promise<{ ok: boolean; loggedIn: boolean; error?: string }>;
       };
     }
@@ -162,7 +164,7 @@ export async function openPlatformLogin(
     return { ok: false, loggedIn: false, error: '当前环境不支持应用内登录' };
   }
   const key = (platform === 'tmall' ? 'taobao' : platform) as 'jd' | 'taobao' | 'pdd';
-  return bridge.openPlatformLogin({ platform: key });
+  return bridge.openPlatformLogin({ platform: key, keyword });
 }
 
 /** 各平台是否已登录（依据采集分区里的 cookie） */

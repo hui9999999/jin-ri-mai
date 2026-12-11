@@ -5,5 +5,6 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('plDesktop', {
   isDesktop: true,
   openExtensionFolder: () => ipcRenderer.invoke('pl:open-extension-folder'),
+  getExtensionFolder: () => ipcRenderer.invoke('pl:get-extension-folder'),
   openExternal: (url) => ipcRenderer.invoke('pl:open-external', url),
 });

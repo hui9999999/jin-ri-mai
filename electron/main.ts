@@ -61,6 +61,9 @@ function extensionFolder(): string {
     : path.join(__dirname, '..', 'extension');
 }
 
+/** 供前端显示随包扩展目录的真实路径（打包态 resources/extension，开发态项目 extension/） */
+ipcMain.handle('pl:get-extension-folder', () => extensionFolder());
+
 ipcMain.handle('pl:open-extension-folder', async () => {
   const dir = extensionFolder();
   try {

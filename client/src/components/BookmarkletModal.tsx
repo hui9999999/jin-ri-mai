@@ -54,12 +54,25 @@ export function BookmarkletModal({
   const [code, setCode] = useState('');
   const [copied, setCopied] = useState<'ext' | 'bm' | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [extPath, setExtPath] = useState('');
 
   useEffect(() => {
     if (!open) return;
     const origin = window.location.origin;
     void api.getBookmarklet(origin).then((res) => setCode(res.code));
   }, [open]);
+
+  // 打包版的扩展目录在安装包的 resources/extension，开发态才是项目 extension/。
+  // 从主进程读取真实路径，避免把开发机路径硬编码给用户。
+  useEffect(() => {
+    const bridge = (
+      window as unknown as {
+        plDesktop?: { getExtensionFolder?: () => Promise<string> };
+      }
+    ).plDesktop;
+    if (!bridge?.getExtensionFolder) return;
+    void bridge.getExtensionFolder().then(setExtPath).catch(() => setExtPath(''));
+  }, []);
 
   useEffect(() => {
     if (!open || !platformStatus) return;
@@ -82,8 +95,6 @@ export function BookmarkletModal({
     setCopied(kind);
     setTimeout(() => setCopied(null), 2000);
   };
-
-  const extPath = 'd:\\code\\商品比价个人助手\\extension';
 
   return (
     <div
@@ -162,15 +173,38 @@ export function BookmarkletModal({
                   fontSize: 12,
                 }}
               >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{extPath}</span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => void copyText(extPath, 'ext')}
-                >
-                  {copied === 'ext' ? <Check size={13} /> : <Copy size={13} />}
-                  {copied === 'ext' ? '已复制' : '复制路径'}
-                </button>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {extPath || (typeof window !== 'undefined' &&
+                  (window as unknown as { plDesktop?: { isDesktop?: boolean } }).plDesktop?.isDesktop
+                    ? '正在读取扩展目录...'
+                    : '请在桌面应用中打开随包附带的扩展目录（设置 → 采集通道 → 打开离线扩展文件夹）')}
+                </span>
+                {extPath && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void copyText(extPath, 'ext')}
+                    >
+                      {copied === 'ext' ? <Check size={13} /> : <Copy size={13} />}
+                      {copied === 'ext' ? '已复制' : '复制路径'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => {
+                        const bridge = (
+                          window as unknown as {
+                            plDesktop?: { openExtensionFolder?: () => Promise<unknown> };
+                          }
+                        ).plDesktop;
+                        void bridge?.openExtensionFolder?.();
+                      }}
+                    >
+                      <ExternalLink size={13} /> 打开文件夹
+                    </button>
+                  </>
+                )}
               </div>
 
               <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>

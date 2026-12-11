@@ -205,11 +205,19 @@
   }
 
   function findTaobaoOrderContainers() {
+    // 淘宝新版订单页用 trade-container 作为每笔订单的卡片容器；
+    // 同时保留旧版类名与通用订单卡片兜底。
     var nodes = Array.from(
       document.querySelectorAll(
-        '[class*="trade-order-main"], [data-id], [class*="order-item"], [class*="OrderCard"], [class*="logistics"]'
+        '[class*="trade-container"], [class*="trade-bought-list-order-container"], [class*="trade-order-main"], [class*="order-item"], [class*="OrderCard"], [class*="logistics"]'
       )
     );
+    // 过滤出真正含订单号或物流状态的卡片，避免命中无关布局容器
+    var filtered = nodes.filter(function (el) {
+      var txt = el.innerText || '';
+      return /(?:订单号|订单编号)[：:\s]*\d{8,}/.test(txt) || /查看物流|已发货|已签收|交易成功|等待卖家发货|待收货/.test(txt);
+    });
+    if (filtered.length > 0) return filtered;
     if (nodes.length > 0) return nodes;
 
     // Fallback for newer Taobao bought-items SPA without legacy class names:
@@ -392,12 +400,28 @@
         var tTxt = tRawTxt.replace(/\s+/g, ' ').trim();
         if (!tTxt || tTxt.length < 10) continue;
         var tTitleEl = tBox.querySelector(
-          'a[href*="item.taobao"], a[href*="detail.tmall"], [class*="title"], [class*="item-name"]'
+          'a[href*="item.taobao"], a[href*="detail.tmall"], [class*="title"], [class*="item-name"], [class*="Item--title"], [class*="product"]'
         );
         var tTitle = tTitleEl ? (tTitleEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        // 新版订单页商品名常是纯文本节点，取订单号之后、店铺/状态之前的一段
+        if (!tTitle) {
+          var tAfterOid = tTxt.replace(/^.*?(?:订单号|订单编号)[：:\s]*\d{8,}\s*/s, '');
+          var tCandidate = tAfterOid
+            .replace(/^(?:订单详情|交易成功|等待卖家发货|待收货|已签收|已发货)\s*/, '')
+            .split(/\s+(?:1件|1瓶|\d+件|￥|¥|x\d+)/)[0]
+            .trim();
+          if (tCandidate.length >= 4 && tCandidate.length <= 180) tTitle = tCandidate;
+        }
+        // 清掉标题里混入的店铺名/「订单详情」/状态文字等前缀噪音
+        if (tTitle) {
+          tTitle = tTitle
+            .replace(/^.*?(?:订单详情|交易快照)\s*/, '')
+            .replace(/^(?:卖家已发货|等待卖家发货|待收货|已签收|已发货|交易成功|已完成)\s*/, '')
+            .trim();
+        }
         var tItemUrls = collectProductItemUrls(tBox);
         if (!tTitle && tItemUrls.length === 0) continue;
-        var tOidM = tTxt.match(/(?:订单编号|订单号)[：:\s]*(\d{10,})/);
+        var tOidM = tTxt.match(/(?:订单编号|订单号)[：:\s]*(\d{8,})/);
         var tOrderId = tOidM ? tOidM[1] : '';
         var tDetailLinkEl =
           tBox.querySelector('a[href*="wuliu.taobao"], a[href*="trade_item_detail"]') ||

@@ -52,6 +52,7 @@ import {
   openPlatformLogin,
   isDesktopApp,
   collectOrdersViaDesktop,
+  openOrderLoginViaDesktop,
   selectSkuViaExtension,
   setPassiveSyncViaExtension,
   subscribeExtEvents,
@@ -1166,16 +1167,41 @@ export function App() {
     }
 
     if (desktopSynced > 0) {
-      setBannerNotice(
-        `已从订单页同步 ${desktopSynced} 条物流进度。` +
-          (desktopNeedsLogin.length
-            ? `（${desktopNeedsLogin.map((p) => PLATFORM_LABELS[p as 'jd'] ?? p).join('、')} 需先登录）`
-            : '')
-      );
+      setBannerNotice(`已从订单页同步 ${desktopSynced} 条物流进度。`);
     } else if (desktopNeedsLogin.length > 0) {
+      const labels = desktopNeedsLogin
+        .map((p) => PLATFORM_LABELS[p as 'jd'] ?? p)
+        .join('、');
+      setBannerNotice(`订单同步需要登录：${labels}。正在打开登录窗口…`);
+      // 订单域登录态与搜索域不互通，需单独登录一次；登录后自动重试采集
+      let loggedInAny = false;
+      for (const p of desktopNeedsLogin) {
+        const r = await openOrderLoginViaDesktop(p as 'jd' | 'taobao' | 'pdd').catch(() => null);
+        if (r?.loggedIn) loggedInAny = true;
+      }
+      if (!loggedInAny) {
+        setBannerNotice(`已关闭登录窗口，${labels} 的订单同步需登录后才能使用。`);
+        return;
+      }
+      const retry = await collectOrdersViaDesktop().catch(() => null);
+      let synced = 0;
+      if (retry) {
+        for (const r of retry) {
+          if (!r.needsLogin && r.orders?.length) {
+            const sync = await api.passiveLogisticsSync(r.platform, r.orders).catch(() => null);
+            if (sync?.matchedCount) synced += sync.matchedCount;
+          }
+        }
+      }
+      const after = await api.refreshAllShipments();
+      setShipments(after.shipments);
+      await Promise.all([refreshGroups(selectedIdRef.current), refreshAlerts()]);
       setBannerNotice(
-        `订单同步需要登录：${desktopNeedsLogin.map((p) => PLATFORM_LABELS[p as 'jd'] ?? p).join('、')}。可在「三平台搜同款」页点对应平台的登录按钮完成一次登录。`
+        synced > 0
+          ? `登录完成，已同步 ${synced} 条物流进度。`
+          : '登录完成，但暂未从订单页匹配到在途物流。'
       );
+      return;
     } else if (res.alertsCreated.length > 0) {
       setBannerNotice(
         `已巡检 ${res.checkedCount} 个在途运单，新增 ${res.alertsCreated.length} 条物流提醒（如：${res.alertsCreated[0].title}）。`

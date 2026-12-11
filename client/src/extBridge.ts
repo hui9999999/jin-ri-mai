@@ -194,6 +194,25 @@ export async function collectOrdersViaDesktop(): Promise<DesktopOrderSyncOutcome
   return res?.results ?? null;
 }
 
+/** 打开某平台订单页登录窗口（订单域登录态与搜索域不互通） */
+export async function openOrderLoginViaDesktop(
+  platform: 'jd' | 'taobao' | 'pdd'
+): Promise<{ ok: boolean; loggedIn: boolean; error?: string }> {
+  const bridge = (
+    window as unknown as {
+      plDesktop?: {
+        openOrderLogin?: (p: {
+          platform: string;
+        }) => Promise<{ ok: boolean; loggedIn: boolean; error?: string }>;
+      };
+    }
+  ).plDesktop;
+  if (!bridge?.openOrderLogin) {
+    return { ok: false, loggedIn: false, error: '当前环境不支持订单页登录' };
+  }
+  return bridge.openOrderLogin({ platform });
+}
+
 /** 各平台是否已登录（依据采集分区里的 cookie） */export async function getPlatformLoginState(): Promise<{
   jd: boolean;
   taobao: boolean;

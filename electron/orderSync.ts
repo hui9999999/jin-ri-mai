@@ -16,11 +16,81 @@ const ORDER_URLS: Record<'jd' | 'taobao' | 'pdd', string> = {
   pdd: 'https://mobile.yangkeduo.com/orders.html',
 };
 
+/** 各平台订单页登录地址 */
 const ORDER_LOGIN_HOSTS: Record<'jd' | 'taobao' | 'pdd', RegExp> = {
   jd: /passport\.jd\.com|plogin/i,
-  taobao: /login\.taobao\.com|login\.tmall\.com/i,
-  pdd: /login\.html|mobile\.yangkeduo\.com\/login/i,
+  taobao: /login\.taobao\.com|login\.tmall\.com|havanaone/i,
+  pdd: /login\.html|yangkeduo\.com\/login/i,
 };
+
+const ORDER_LOGIN_URLS: Record<'jd' | 'taobao' | 'pdd', string> = {
+  jd: 'https://passport.jd.com/new/login.aspx',
+  taobao: 'https://login.taobao.com/',
+  pdd: 'https://mobile.yangkeduo.com/login.html',
+};
+
+/**
+ * 打开订单页的登录窗口（可见）。
+ *
+ * 电商平台的「订单域」与「搜索域」登录态并不完全互通：
+ * 淘宝 s.taobao.com 已登录时 buyertrade.taobao.com 仍可能要求重新登录。
+ * 因此订单同步需要单独在这套分区里完成一次订单域登录。
+ */
+export async function openOrderLogin(
+  platform: 'jd' | 'taobao' | 'pdd',
+  partition: string
+): Promise<{ ok: boolean; loggedIn: boolean; error?: string }> {
+  const loginUrl = ORDER_LOGIN_URLS[platform];
+  const win = new BrowserWindow({
+    width: 1080,
+    height: 820,
+    title:
+      platform === 'jd'
+        ? '登录京东（订单页）'
+        : platform === 'taobao'
+          ? '登录淘宝（订单页）'
+          : '登录拼多多（订单页）',
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (r: { ok: boolean; loggedIn: boolean; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      if (!win.isDestroyed()) win.destroy();
+      resolve(r);
+    };
+
+    // 离开登录页并进入业务域 → 视为登录完成
+    const check = () => {
+      if (settled) return;
+      const cur = win.webContents.getURL();
+      if (!cur.startsWith('http')) return;
+      if (/login|passport|havanaone/i.test(cur)) return;
+      setTimeout(() => finish({ ok: true, loggedIn: true }), 1500);
+    };
+    win.webContents.on('did-navigate', check);
+    win.webContents.on('did-navigate-in-page', check);
+    win.on('closed', () => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: true, loggedIn: false });
+    });
+
+    win.loadURL(loginUrl).catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/ERR_ABORTED/i.test(msg)) return;
+      finish({ ok: false, loggedIn: false, error: msg });
+    });
+  });
+}
 
 let orderSyncSource: string | null = null;
 

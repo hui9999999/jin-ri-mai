@@ -858,7 +858,7 @@ export function LiveSearchView({
                           )}
                         </div>
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          {isDesktopEnv && col.message?.includes('登录') ? (
+                          {isDesktopEnv && col.status === 'needs_login' ? (
                             <button
                               type="button"
                               className="btn btn-primary btn-sm"

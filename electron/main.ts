@@ -8,7 +8,7 @@ import {
   openPlatformLogin,
   searchInBackgroundWindow,
 } from './backgroundSearch.js';
-import { collectOrdersInBackground } from './orderSync.js';
+import { collectOrdersInBackground, openOrderLogin } from './orderSync.js';
 
 const START_PORT = 3456;
 const MAX_PORT_TRIES = 20;
@@ -147,6 +147,26 @@ ipcMain.handle(
       results.push(r);
     }
     return { ok: true, results };
+  }
+);
+
+/** 打开某平台订单页登录窗口（订单域与搜索域登录态不互通，需单独登录一次） */
+ipcMain.handle(
+  'pl:open-order-login',
+  async (_event, payload: { platform: 'jd' | 'taobao' | 'pdd' }) => {
+    const platform = payload?.platform;
+    if (!platform || !['jd', 'taobao', 'pdd'].includes(platform)) {
+      return { ok: false, loggedIn: false, error: '不支持的平台' };
+    }
+    try {
+      return await openOrderLogin(platform, 'persist:pl-commerce');
+    } catch (err) {
+      return {
+        ok: false,
+        loggedIn: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
 );
 

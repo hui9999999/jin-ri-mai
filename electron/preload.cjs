@@ -11,4 +11,5 @@ contextBridge.exposeInMainWorld('plDesktop', {
   openPlatformLogin: (payload) => ipcRenderer.invoke('pl:open-platform-login', payload),
   platformLoginState: () => ipcRenderer.invoke('pl:platform-login-state'),
   collectOrders: (payload) => ipcRenderer.invoke('pl:collect-orders', payload),
+  openOrderLogin: (payload) => ipcRenderer.invoke('pl:open-order-login', payload),
 });

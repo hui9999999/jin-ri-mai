@@ -1,5 +1,5 @@
 /** 应用版本；需与 package.json 的 version 保持一致（tests/update.test.ts 有断言） */
-export const APP_VERSION = '1.1.6';
+export const APP_VERSION = '1.1.7';
 
 /**
  * GitHub Releases 仓库（owner/repo）。可用环境变量 PL_GITHUB_REPO 覆盖。

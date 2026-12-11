@@ -149,30 +149,34 @@ export function BookmarkletModal({
                   : '尚未检测到扩展（按下方 3 步加载一次，刷新本页即生效）。'}
               </div>
 
-              <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
-                <li>
-                  在浏览器地址栏打开 <code>chrome://extensions/</code>（Edge 打开 <code>edge://extensions/</code>）。
-                </li>
-                <li>开启右上角的 <strong>「开发者模式」</strong> 开关。</li>
-                <li>
-                  点击左上角 <strong>「加载已解压的扩展程序」</strong>，选择下面这个文件夹：
-                </li>
-              </ol>
+              {!extensionReady && (
+                <ol style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+                  <li>
+                    在浏览器地址栏打开 <code>chrome://extensions/</code>（Edge 打开 <code>edge://extensions/</code>）。
+                  </li>
+                  <li>开启右上角的 <strong>「开发者模式」</strong> 开关。</li>
+                  <li>
+                    点击左上角 <strong>「加载已解压的扩展程序」</strong>，选择下面这个文件夹：
+                  </li>
+                </ol>
+              )}
 
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  padding: '8px 12px',
-                  borderRadius: 8,
-                  background: 'var(--bg-canvas)',
-                  border: '1px solid var(--border)',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 12,
-                }}
-              >
+              {!extensionReady && (
+                <>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      background: 'var(--bg-canvas)',
+                      border: '1px solid var(--border)',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: 12,
+                    }}
+                  >
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {extPath || (typeof window !== 'undefined' &&
                   (window as unknown as { plDesktop?: { isDesktop?: boolean } }).plDesktop?.isDesktop
@@ -206,9 +210,13 @@ export function BookmarkletModal({
                   </>
                 )}
               </div>
+                </>
+              )}
 
               <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                加载后不仅能让「三平台搜同款」复用你日常登录态免风控，在逛任意电商商品页时点浏览器右上角扩展图标，也能一键采集并自动按同链接去重更新。
+                {extensionReady
+                  ? '如需在浏览器逛电商页时点扩展图标一键采集，才需要在 Edge 中单独安装浏览器扩展。桌面端已内置，无需额外操作。'
+                  : '加载后不仅能让「三平台搜同款」复用你日常登录态免风控，在逛任意电商商品页时点浏览器右上角扩展图标，也能一键采集并自动按同链接去重更新。'}
               </div>
 
               {extensionReady && platformStatus && (

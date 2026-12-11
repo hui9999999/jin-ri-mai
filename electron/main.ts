@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, session, shell } from 'electron';
 import { startServer, type RunningServer } from '../server/start.js';
 
 const START_PORT = 3456;
@@ -141,6 +141,9 @@ if (!app.requestSingleInstanceLock()) {
         maxPortTries: MAX_PORT_TRIES,
       });
 
+      // 移除 Electron 默认的 File/Edit/View/Window/Help 菜单栏（Windows/Linux）
+      Menu.setApplicationMenu(null);
+
       mainWindow = new BrowserWindow({
         width: 1280,
         height: 840,
@@ -157,6 +160,8 @@ if (!app.requestSingleInstanceLock()) {
         mainWindow = null;
       });
       mainWindow.webContents.on('did-finish-load', () => {
+        // Windows 下页面 <title> 会覆盖窗口标题，强制设回应用名
+        mainWindow?.setTitle('今日买');
         void (async () => {
           let probe: { visible?: boolean; onboarded?: string | null } = {};
           try {

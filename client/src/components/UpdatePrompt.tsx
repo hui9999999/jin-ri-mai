@@ -25,12 +25,11 @@ export function UpdatePrompt() {
   const [visible, setVisible] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    let cancelled = false;
+  /** 静默检查一次，发现新版本且未被忽略则显示提示 */
+  const probe = () => {
     void api
       .checkUpdate()
       .then((res) => {
-        if (cancelled) return;
         setInfo(res);
         if (
           res.hasUpdate &&
@@ -43,8 +42,17 @@ export function UpdatePrompt() {
       .catch(() => {
         /* 网络失败静默降级 */
       });
+  };
+
+  useEffect(() => {
+    probe();
+    // 应用可能长时间开着：定时复查 + 窗口重新聚焦时复查，避免错过发布后的新版本
+    const timer = window.setInterval(probe, 30 * 60 * 1000);
+    const onFocus = () => probe();
+    window.addEventListener('focus', onFocus);
     return () => {
-      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
     };
   }, []);
 

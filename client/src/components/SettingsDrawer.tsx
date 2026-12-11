@@ -47,6 +47,7 @@ export function SettingsDrawer({
   const [authorizing, setAuthorizing] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMsg, setUpdateMsg] = useState('');
+  const [updateReleaseUrl, setUpdateReleaseUrl] = useState<string | null>(null);
   const [includeSecretsBackup, setIncludeSecretsBackup] = useState(false);
   const [restoreMode, setRestoreMode] = useState<'replace' | 'merge'>('replace');
   const [backingUp, setBackingUp] = useState(false);
@@ -184,6 +185,7 @@ export function SettingsDrawer({
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     setUpdateMsg('');
+    setUpdateReleaseUrl(null);
     try {
       const info = await api.checkUpdate(true);
       if (!info.configured) {
@@ -191,7 +193,8 @@ export function SettingsDrawer({
       } else if (info.error) {
         setUpdateMsg(`检查失败：${info.error}`);
       } else if (info.hasUpdate) {
-        setUpdateMsg(`发现新版本 ${info.latestVersion}（当前 ${info.currentVersion}），可在右下角下载更新`);
+        setUpdateMsg(`发现新版本 ${info.latestVersion}（当前 ${info.currentVersion}）`);
+        setUpdateReleaseUrl(info.releaseUrl);
       } else {
         setUpdateMsg(`已是最新版本 ${info.currentVersion}`);
       }
@@ -281,6 +284,23 @@ export function SettingsDrawer({
               </span>
               {updateMsg && (
                 <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{updateMsg}</span>
+              )}
+              {updateReleaseUrl && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    const desktop = (
+                      window as unknown as {
+                        plDesktop?: { openExternal?: (url: string) => Promise<{ ok: boolean; error?: string }> };
+                      }
+                    ).plDesktop;
+                    if (desktop?.openExternal) void desktop.openExternal(updateReleaseUrl);
+                    else window.open(updateReleaseUrl, '_blank', 'noreferrer');
+                  }}
+                >
+                  <Download size={14} /> 下载更新
+                </button>
               )}
             </div>
           </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -66,19 +66,49 @@ import { SideNav, type AppPage } from './components/SideNav';
 import { TopBar } from './components/TopBar';
 import { WatchlistRail, type RailFilter } from './components/WatchlistRail';
 import { LogisticsCard } from './components/LogisticsCard';
-import { LogisticsCenterView } from './components/LogisticsCenterView';
 import { NetPriceMatrix } from './components/NetPriceMatrix';
 import { OfferComparisonPanel } from './components/OfferComparisonPanel';
 import { PriceHistoryChart } from './components/PriceHistoryChart';
-import { LiveSearchView } from './components/LiveSearchView';
-import { AiAssistantDrawer } from './components/AiAssistantDrawer';
-import { QuickImportModal, type ImportPrefill } from './components/QuickImportModal';
-import { BookmarkletModal } from './components/BookmarkletModal';
-import { AlertsDrawer } from './components/AlertsDrawer';
-import { SettingsDrawer } from './components/SettingsDrawer';
+import type { ImportPrefill } from './components/QuickImportModal';
 import { Onboarding } from './components/Onboarding';
 import { UpdatePrompt } from './components/UpdatePrompt';
 import { formatYuan } from './components/PlatformBadge';
+
+const LogisticsCenterView = lazy(() =>
+  import('./components/LogisticsCenterView').then((m) => ({
+    default: m.LogisticsCenterView,
+  }))
+);
+const LiveSearchView = lazy(() =>
+  import('./components/LiveSearchView').then((m) => ({
+    default: m.LiveSearchView,
+  }))
+);
+const AiAssistantDrawer = lazy(() =>
+  import('./components/AiAssistantDrawer').then((m) => ({
+    default: m.AiAssistantDrawer,
+  }))
+);
+const QuickImportModal = lazy(() =>
+  import('./components/QuickImportModal').then((m) => ({
+    default: m.QuickImportModal,
+  }))
+);
+const BookmarkletModal = lazy(() =>
+  import('./components/BookmarkletModal').then((m) => ({
+    default: m.BookmarkletModal,
+  }))
+);
+const AlertsDrawer = lazy(() =>
+  import('./components/AlertsDrawer').then((m) => ({
+    default: m.AlertsDrawer,
+  }))
+);
+const SettingsDrawer = lazy(() =>
+  import('./components/SettingsDrawer').then((m) => ({
+    default: m.SettingsDrawer,
+  }))
+);
 
 function decodeBookmarkletPayload(b64: string): ImportPrefill | null {
   try {
@@ -271,7 +301,12 @@ export function App() {
     return () => clearTimeout(timer);
   }, [bannerNotice]);
 
+  const didMountPageEffectRef = useRef(false);
   useEffect(() => {
+    if (!didMountPageEffectRef.current) {
+      didMountPageEffectRef.current = true;
+      return;
+    }
     if (activePage === 'ledger') {
       void refreshMemories();
     }
@@ -289,9 +324,15 @@ export function App() {
   useEffect(() => {
     void refreshGroups();
     void refreshAlerts();
-    void refreshShipments();
-    void refreshHistory();
-    void refreshMemories();
+    const secondaryTimer = setTimeout(() => {
+      void refreshShipments();
+      void refreshHistory();
+      void refreshMemories();
+      void api
+        .getSettings()
+        .then((res) => setStalledThresholdHours(res.settings.logisticsStalledHours || 48))
+        .catch(() => {});
+    }, 350);
 
     void detectExtension().then((ready) => {
       setExtensionReady(ready);
@@ -422,10 +463,11 @@ export function App() {
     }
 
     return () => {
+      clearTimeout(secondaryTimer);
       window.removeEventListener('message', onReadyMsg);
       unsubscribeExt();
     };
-  }, [refreshGroups, refreshAlerts, refreshHistory, refreshMemories, loadDetail]);
+  }, [refreshGroups, refreshAlerts, refreshShipments, refreshHistory, refreshMemories, loadDetail]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -1799,7 +1841,8 @@ export function App() {
         <div
           className={`app-page-body ${activePage === 'ai' || activePage === 'ledger' ? 'is-locked-scroll' : ''}`}
         >
-          {activePage === 'search' && (
+          <Suspense fallback={null}>
+            {activePage === 'search' && (
             <LiveSearchView
               keyword={liveKeyword}
               results={liveResults}
@@ -2399,10 +2442,12 @@ export function App() {
               }}
             />
           )}
+          </Suspense>
         </div>
       </div>
 
-      <QuickImportModal
+      <Suspense fallback={null}>
+        <QuickImportModal
         open={importOpen}
         groups={groups}
         prefill={importPrefill}
@@ -2430,7 +2475,8 @@ export function App() {
             ]);
           }
         }}
-      />
+        />
+      </Suspense>
 
       <Onboarding />
       <UpdatePrompt />

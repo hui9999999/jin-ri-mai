@@ -228,11 +228,67 @@ async function shutdown(): Promise<void> {
   app.quit();
 }
 
+const COMMERCE_PARTITION = 'persist:pl-commerce';
+const COMMERCE_HOST_RE =
+  /(^|\.)(jd\.com|jd\.hk|taobao\.com|tmall\.com|tmall\.hk|yangkeduo\.com|pinduoduo\.com)$/i;
+
+function isCommerceUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return (
+      (u.protocol === 'https:' || u.protocol === 'http:') &&
+      COMMERCE_HOST_RE.test(u.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function attachWindowOpenHandler(target: BrowserWindow): void {
+  target.webContents.setWindowOpenHandler(({ url }) => {
+    if (isCommerceUrl(url)) {
+      openCommerceWindow(url);
+      return { action: 'deny' };
+    }
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        void shell.openExternal(parsed.toString());
+      }
+    } catch {
+      /* 忽略非法 URL */
+    }
+    return { action: 'deny' };
+  });
+}
+
+function openCommerceWindow(url: string): void {
+  const child = new BrowserWindow({
+    width: 1180,
+    height: 840,
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition: COMMERCE_PARTITION,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
+  attachWindowOpenHandler(child);
+  child.loadURL(url).catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/ERR_ABORTED/i.test(msg)) {
+      console.error('打开电商页面失败:', msg);
+    }
+  });
+}
+
 function createMainWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 840,
     title: '今日买',
+    backgroundColor: '#f6f7f4',
     show: !SMOKE,
     webPreferences: {
       nodeIntegration: false,
@@ -241,12 +297,17 @@ function createMainWindow(): BrowserWindow {
       preload: path.join(__dirname, 'preload.cjs'),
     },
   });
+  attachWindowOpenHandler(win);
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
   win.webContents.on('did-finish-load', () => {
     // Windows 下页面 <title> 会覆盖窗口标题，强制设回应用名
     win.setTitle('今日买');
+    if (!SMOKE) {
+      writeRuntimeState(true, { extensionLoad: lastExtensionLoad });
+      return;
+    }
     void (async () => {
       let probe: { visible?: boolean; onboarded?: string | null } = {};
       try {
@@ -271,7 +332,7 @@ function createMainWindow(): BrowserWindow {
         onboardedBefore: probe.onboarded ?? null,
         extensionLoad: lastExtensionLoad,
       });
-      if (SMOKE) win.close();
+      win.close();
     })();
   });
   mainWindow = win;
@@ -302,16 +363,20 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     try {
-      // 桌面窗口内需要 bridge.js 才能搜同款/授权。Electron 可直接加载随包扩展，
-      // 这样用户不必再切到浏览器页面。失败只记日志，不影响本地比价主功能。
-      try {
-        const ext = await session.defaultSession.loadExtension(extensionFolder());
-        lastExtensionLoad = `${ext.name} (${ext.id})`;
-        console.log('[今日买] 已加载内置采集扩展:', ext.name, ext.id);
-      } catch (err) {
-        lastExtensionLoad = `failed: ${err instanceof Error ? err.message : String(err)}`;
-        console.error('[今日买] 内置采集扩展加载失败:', err);
-      }
+      // 移除 Electron 默认的 File/Edit/View/Window/Help 菜单栏（Windows/Linux）
+      Menu.setApplicationMenu(null);
+
+      // 内置扩展放到后台异步加载，不阻塞本地服务启动与首屏窗口弹出
+      void session.defaultSession
+        .loadExtension(extensionFolder())
+        .then((ext) => {
+          lastExtensionLoad = `${ext.name} (${ext.id})`;
+          console.log('[今日买] 已加载内置采集扩展:', ext.name, ext.id);
+        })
+        .catch((err) => {
+          lastExtensionLoad = `failed: ${err instanceof Error ? err.message : String(err)}`;
+          console.error('[今日买] 内置采集扩展加载失败:', err);
+        });
 
       running = await startServer({
         dataDir: dataDir(),
@@ -320,9 +385,6 @@ if (!app.requestSingleInstanceLock()) {
         port: START_PORT,
         maxPortTries: MAX_PORT_TRIES,
       });
-
-      // 移除 Electron 默认的 File/Edit/View/Window/Help 菜单栏（Windows/Linux）
-      Menu.setApplicationMenu(null);
 
       const win = createMainWindow();
       writeRuntimeState(false, { extensionLoad: lastExtensionLoad });

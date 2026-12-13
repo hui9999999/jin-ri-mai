@@ -74,6 +74,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enableWeatherContext: true,
 };
 
+const SCHEMA_VERSION = 2;
+
 function uid(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
 }
@@ -90,8 +92,15 @@ export class PriceLedgerDB {
     this.db = new DatabaseSync(resolved);
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA foreign_keys = ON;');
-    this.initSchema();
-    this.migrateSchema();
+    const verRow = this.db.prepare('PRAGMA user_version;').get() as
+      | { user_version?: number }
+      | undefined;
+    const currentVer = verRow?.user_version ?? 0;
+    if (currentVer < SCHEMA_VERSION) {
+      this.initSchema();
+      this.migrateSchema();
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+    }
   }
 
   private initSchema(): void {
@@ -2543,6 +2552,9 @@ export class PriceLedgerDB {
     } finally {
       this.db.exec('PRAGMA foreign_keys = ON;');
     }
+
+    this.migrateSchema();
+    this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 
     return {
       mode,

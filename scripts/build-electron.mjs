@@ -12,6 +12,7 @@ await build({
   platform: 'node',
   format: 'cjs',
   target: 'node22',
+  minify: true,
   external: ['electron', 'node:*'],
   logLevel: 'info',
 });

@@ -849,7 +849,7 @@ export function LogisticsCenterView({
                           className="btn btn-sm"
                           onClick={() => onSelectGroup(group.id)}
                         >
-                          查看账本
+                          查看商品
                         </button>
                         {shipment && (
                           <button

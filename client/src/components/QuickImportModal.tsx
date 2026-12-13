@@ -484,7 +484,7 @@ export function QuickImportModal({
               取消
             </button>
             <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? '保存中...' : '保存到比价账本'}
+              {submitting ? '保存中...' : '保存到关注商品'}
             </button>
           </div>
         </form>

@@ -710,11 +710,11 @@ export function App() {
     setActivePage('ledger');
     if (skuPrefetchTargets.length > 0) {
       setBannerNotice(
-        `已合并 ${items.length} 个平台商品到比价账本，正在后台同步可选型号（点击「选型号」可直接使用）。`
+        `已合并 ${items.length} 个平台商品到关注清单，正在后台同步可选型号（点击「选型号」可直接使用）。`
       );
       void prefetchOfferSkusInBackground(skuPrefetchTargets);
     } else {
-      setBannerNotice(`已合并 ${items.length} 个平台商品到比价账本。`);
+      setBannerNotice(`已合并 ${items.length} 个平台商品到关注清单。`);
     }
   };
 
@@ -2014,7 +2014,7 @@ export function App() {
                                       setDetail(res.detail);
                                       await refreshAlerts();
                                       setBannerNotice(
-                                        `已合并到「${res.targetGroup.name}」对比账本。`
+                                        `已合并到「${res.targetGroup.name}」关注商品。`
                                       );
                                     }}
                                   >

@@ -138,7 +138,7 @@ export function TopBar({
             {matchingGroups.length > 0 && (
               <div>
                 <div className="dropdown-section-head">
-                  <span>账本内已有关注商品</span>
+                  <span>已有关注商品</span>
                 </div>
                 <div className="history-chips">
                   {matchingGroups.map((g) => (

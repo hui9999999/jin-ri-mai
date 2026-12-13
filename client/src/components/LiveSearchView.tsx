@@ -70,7 +70,7 @@ function getSearchTips(keyword: string): string[] {
   if (/充电宝|移动电源|毫安/i.test(kw)) {
     return [
       '合规提醒：乘飞机/高铁务必认准商品详情标注「3C 认证」且额定能量 ≤ 100Wh。',
-      '容量换算：10000mAh 与 20000mAh 经常混排在同一关键词下，加入比价账本后可对比具体规格。',
+      '容量换算：10000mAh 与 20000mAh 经常混排在同一关键词下，加入关注后可对比具体规格。',
       '防坑提醒：数据线、收纳包等低价配件杂项将自动折叠，方便直看主机实价。',
     ];
   }
@@ -83,13 +83,13 @@ function getSearchTips(keyword: string): string[] {
   if (/吹风机|戴森|徕芬/i.test(kw)) {
     return [
       '版本差异：单吹风机与多风嘴礼盒版差价可达数百元，勾选对比时请留意套装规格。',
-      '渠道提示：百亿补贴与官方旗舰店常相差赠品折价，可在账本中用「公式试算」扣除赠品估值。',
+      '渠道提示：百亿补贴与官方旗舰店常相差赠品折价，可在关注商品中用「公式试算」扣除赠品估值。',
     ];
   }
   return [
     '并排对比：拼多多仅采集首屏且缓存 60 分钟；如遇风控，点「打开前台页面处理」刷出商品后会自动同步回来（0 额外后台请求）。',
     '防坑折叠：远低于均价的定金、配件和保护壳会自动折叠到每列底部，避免干扰比低价。',
-    '多选合并：等结果出现后，可跨平台勾选几款同规格商品一键合并到比价账本，继续跟踪历史低价。',
+    '多选合并：等结果出现后，可跨平台勾选几款同规格商品一键合并到关注清单，继续跟踪历史低价。',
   ];
 }
 
@@ -893,9 +893,9 @@ export function LiveSearchView({
                                   className="pill pill-deal"
                                   style={{ border: 'none', cursor: 'pointer', fontSize: 11 }}
                                   onClick={() => onJumpToGroup?.(watched.groupId)}
-                                  title={`已在「${watched.groupName}」对比账本中，点击前往查看`}
+                                  title={`已在「${watched.groupName}」关注清单中，点击前往查看`}
                                 >
-                                  已在账本 · {formatYuan(watched.netPrice)}
+                                  已关注 · {formatYuan(watched.netPrice)}
                                 </button>
                               ) : onQuickAddItem ? (
                                 <button
@@ -912,7 +912,7 @@ export function LiveSearchView({
                                   ) : (
                                     <Plus size={11} />
                                   )}
-                                  {isAddingThis ? '加入中' : isAddedJustNow ? '已加入' : '加入账本'}
+                                  {isAddingThis ? '加入中' : isAddedJustNow ? '已关注' : '加入关注'}
                                 </button>
                               ) : null}
                             </div>
@@ -1063,7 +1063,7 @@ export function LiveSearchView({
                                 style={{ border: 'none', cursor: 'pointer', fontSize: 11 }}
                                 onClick={() => onJumpToGroup?.(watched.groupId)}
                               >
-                                已在账本
+                                已关注
                               </button>
                             ) : onQuickAddItem ? (
                               <button
@@ -1072,7 +1072,7 @@ export function LiveSearchView({
                                 disabled={Boolean(quickAddingId) || isAddedJustNow}
                                 onClick={() => void handleQuickAddSingle(item)}
                               >
-                                {isAddingThis ? '加入中' : isAddedJustNow ? '已加入' : '+ 加入'}
+                                {isAddingThis ? '加入中' : isAddedJustNow ? '已关注' : '+ 关注'}
                               </button>
                             ) : null}
                             <a
@@ -1162,7 +1162,7 @@ export function LiveSearchView({
             onClick={() => void handleMergeSubmit()}
           >
             <Check size={14} />
-            {merging ? '合并中...' : '确认加入比价账本'}
+            {merging ? '合并中...' : '确认加入关注'}
           </button>
         </div>
       )}

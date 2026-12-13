@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  Bot,
   CheckCircle2,
+  Database,
   Download,
   Globe,
   LocateFixed,
@@ -12,6 +14,7 @@ import {
   Send,
   ShieldCheck,
   Trash2,
+  Truck,
   Upload,
   X,
 } from 'lucide-react';
@@ -34,6 +37,8 @@ import {
 } from '../desktopBridge';
 import { APP_VERSION } from '@shared/appMeta';
 
+type SettingsTab = 'general' | 'ai' | 'alerts' | 'logistics' | 'data';
+
 interface SettingsDrawerProps {
   open: boolean;
   mode?: 'drawer' | 'page';
@@ -47,6 +52,8 @@ export function SettingsDrawer({
   onClose,
   onDemoChanged,
 }: SettingsDrawerProps) {
+  const desktop = isDesktopApp();
+  const [activeTab, setActiveTab] = useState<SettingsTab>(desktop ? 'general' : 'ai');
   const [form, setForm] = useState<AppSettings | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [fetchingModels, setFetchingModels] = useState(false);
@@ -64,7 +71,6 @@ export function SettingsDrawer({
   const [restoring, setRestoring] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const backupFileRef = useRef<HTMLInputElement | null>(null);
-  const desktop = isDesktopApp();
   const [loginState, setLoginState] = useState<{
     jd: boolean;
     taobao: boolean;
@@ -215,9 +221,21 @@ export function SettingsDrawer({
 
   const isPage = mode === 'page';
 
+  const navItems: Array<{
+    key: SettingsTab;
+    label: string;
+    icon: typeof ShieldCheck;
+  }> = [
+    { key: 'general', label: desktop ? '账号与桌面' : '通用与更新', icon: ShieldCheck },
+    { key: 'ai', label: 'AI 与联网', icon: Bot },
+    { key: 'alerts', label: '提醒与推送', icon: Bell },
+    { key: 'logistics', label: '物流监控', icon: Truck },
+    { key: 'data', label: '数据与备份', icon: Database },
+  ];
+
   return (
     <div
-      className={isPage ? 'page-container' : 'drawer-overlay'}
+      className={isPage ? 'page-container is-settings' : 'drawer-overlay'}
       role={isPage ? 'region' : 'dialog'}
       aria-modal={isPage ? undefined : 'true'}
       aria-label="系统设置"
@@ -225,205 +243,327 @@ export function SettingsDrawer({
       <div className={isPage ? 'page-card-shell' : 'drawer'}>
         <div className="modal-header">
           <h3 className="modal-title">系统设置</h3>
-          {!isPage && onClose && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
-              <X size={16} />
-            </button>
+          {isPage ? (
+            <span className="pill pill-neutral" style={{ fontSize: 11.5 }}>
+              v{APP_VERSION}
+            </span>
+          ) : (
+            onClose && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+                <X size={16} />
+              </button>
+            )
           )}
         </div>
 
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: isPage ? 'visible' : 'hidden' }}>
-
-          <div className="field" style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
-            <label>版本与更新</label>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={checkingUpdate}
-                onClick={handleCheckUpdate}
-              >
-                {checkingUpdate ? '检查中...' : '检查更新'}
-              </button>
-              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                当前版本 v{APP_VERSION}
-              </span>
-              {updateMsg && (
-                <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{updateMsg}</span>
-              )}
-              {updateReleaseUrl && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    const desktop = (
-                      window as unknown as {
-                        plDesktop?: { openExternal?: (url: string) => Promise<{ ok: boolean; error?: string }> };
-                      }
-                    ).plDesktop;
-                    if (desktop?.openExternal) void desktop.openExternal(updateReleaseUrl);
-                    else window.open(updateReleaseUrl, '_blank', 'noreferrer');
-                  }}
-                >
-                  <Download size={14} /> 下载更新
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="modal-body" style={isPage ? { padding: '18px 22px' } : undefined}>
-            {desktop && (
-              <>
-                <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      marginBottom: 6,
+        <form
+          onSubmit={handleSave}
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            flex: 1,
+            overflow: isPage ? 'visible' : 'hidden',
+          }}
+        >
+          <div className={`settings-layout ${isPage ? '' : 'is-drawer'}`}>
+            <nav className="settings-subnav" role="tablist" aria-label="系统设置分类">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`settings-subnav-item ${active ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setStatusMsg('');
+                      setActiveTab(item.key);
                     }}
                   >
-                    <h4 style={{ margin: 0, fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <ShieldCheck size={15} />
-                      平台账号状态（共享持久化登录态）
-                    </h4>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={loadingLoginState}
-                      onClick={() => void refreshLoginState()}
-                    >
-                      <RefreshCw size={12} className={loadingLoginState ? 'spin' : undefined} />
-                      刷新状态
-                    </button>
-                  </div>
-                  <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-muted)' }}>
-                    搜索、刷新报价、SKU 切换与订单同步共用应用内登录态（仅保存在本机）。若遇到风控验证或需切换账号，可在此重新登录或清除对应平台 Cookie。
-                  </p>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {(
-                      [
-                        { key: 'jd', label: '京东' },
-                        { key: 'taobao', label: '淘宝 / 天猫' },
-                        { key: 'pdd', label: '拼多多' },
-                      ] as const
-                    ).map((plat) => {
-                      const loggedIn = Boolean(loginState?.[plat.key]);
-                      return (
-                        <div
-                          key={plat.key}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                            flexWrap: 'wrap',
-                            padding: '8px 12px',
-                            borderRadius: 10,
-                            border: '1px solid var(--border)',
-                            background: 'var(--bg-subtle)',
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <strong style={{ fontSize: 13 }}>{plat.label}</strong>
-                            <span
-                              className={`pill ${loggedIn ? 'pill-deal' : 'pill-neutral'}`}
-                              style={{ fontSize: 11.5 }}
+                    <Icon size={15} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="settings-content-col">
+              <div
+                className="modal-body"
+                style={isPage ? { padding: '20px 24px', flex: 1 } : undefined}
+              >
+                {activeTab === 'general' && (
+                  <>
+                    {desktop && (
+                      <>
+                        <div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              marginBottom: 6,
+                            }}
+                          >
+                            <h4
+                              style={{
+                                margin: 0,
+                                fontSize: 13.5,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                              }}
                             >
-                              {loginState === null
-                                ? '检测中...'
-                                : loggedIn
-                                  ? '已登录'
-                                  : '未登录'}
-                            </span>
+                              <ShieldCheck size={15} />
+                              平台账号状态（共享持久化登录态）
+                            </h4>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={loadingLoginState}
+                              onClick={() => void refreshLoginState()}
+                            >
+                              <RefreshCw size={12} className={loadingLoginState ? 'spin' : undefined} />
+                              刷新状态
+                            </button>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={busyAccountKey !== null}
-                              onClick={async () => {
-                                setBusyAccountKey(`login:${plat.key}`);
-                                setAccountNotice('');
-                                try {
-                                  const res = await openPlatformLogin(plat.key);
-                                  await refreshLoginState();
-                                  setAccountNotice(
-                                    res.loggedIn
-                                      ? `${plat.label} 已完成登录并保存会话。`
-                                      : `已关闭 ${plat.label} 登录窗口。`
-                                  );
-                                } finally {
-                                  setBusyAccountKey(null);
+                          <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-muted)' }}>
+                            搜索、刷新报价、SKU 切换与订单同步共用应用内登录态（仅保存在本机）。若遇到风控验证或需切换账号，可在此重新登录或清除对应平台 Cookie。
+                          </p>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            {(
+                              [
+                                { key: 'jd', label: '京东' },
+                                { key: 'taobao', label: '淘宝 / 天猫' },
+                                { key: 'pdd', label: '拼多多' },
+                              ] as const
+                            ).map((plat) => {
+                              const loggedIn = Boolean(loginState?.[plat.key]);
+                              return (
+                                <div
+                                  key={plat.key}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 10,
+                                    flexWrap: 'wrap',
+                                    padding: '8px 12px',
+                                    borderRadius: 10,
+                                    border: '1px solid var(--border)',
+                                    background: 'var(--bg-subtle)',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <strong style={{ fontSize: 13 }}>{plat.label}</strong>
+                                    <span
+                                      className={`pill ${loggedIn ? 'pill-deal' : 'pill-neutral'}`}
+                                      style={{ fontSize: 11.5 }}
+                                    >
+                                      {loginState === null
+                                        ? '检测中...'
+                                        : loggedIn
+                                          ? '已登录'
+                                          : '未登录'}
+                                    </span>
+                                  </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      disabled={busyAccountKey !== null}
+                                      onClick={async () => {
+                                        setBusyAccountKey(`login:${plat.key}`);
+                                        setAccountNotice('');
+                                        try {
+                                          const res = await openPlatformLogin(plat.key);
+                                          await refreshLoginState();
+                                          setAccountNotice(
+                                            res.loggedIn
+                                              ? `${plat.label} 已完成登录并保存会话。`
+                                              : `已关闭 ${plat.label} 登录窗口。`
+                                          );
+                                        } finally {
+                                          setBusyAccountKey(null);
+                                        }
+                                      }}
+                                    >
+                                      <LogIn size={12} />
+                                      {loggedIn ? '重新登录' : '登录'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      disabled={busyAccountKey !== null}
+                                      onClick={async () => {
+                                        setBusyAccountKey(`order:${plat.key}`);
+                                        setAccountNotice('');
+                                        try {
+                                          const res = await openOrderLoginViaDesktop(plat.key);
+                                          await refreshLoginState();
+                                          setAccountNotice(
+                                            res.loggedIn
+                                              ? `${plat.label} 订单页已完成登录，可自动同步运单与物流。`
+                                              : `已关闭 ${plat.label} 订单页登录窗口。`
+                                          );
+                                        } finally {
+                                          setBusyAccountKey(null);
+                                        }
+                                      }}
+                                    >
+                                      订单页登录
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-ghost"
+                                      disabled={busyAccountKey !== null || !loggedIn}
+                                      onClick={async () => {
+                                        setBusyAccountKey(`clear:${plat.key}`);
+                                        setAccountNotice('');
+                                        try {
+                                          const res = await clearPlatformCookies(plat.key);
+                                          await refreshLoginState();
+                                          setAccountNotice(
+                                            res.ok
+                                              ? `已清除 ${plat.label} 登录态（共移除 ${res.removed} 条 Cookie）。`
+                                              : res.error || `清除 ${plat.label} 登录态失败`
+                                          );
+                                        } finally {
+                                          setBusyAccountKey(null);
+                                        }
+                                      }}
+                                    >
+                                      <LogOut size={12} />
+                                      退出登录
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                          {accountNotice && (
+                            <div style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-secondary)' }}>
+                              {accountNotice}
+                            </div>
+                          )}
+                        </div>
+
+                        <hr className="settings-section-divider" />
+
+                        <div>
+                          <h4
+                            style={{
+                              margin: '0 0 8px',
+                              fontSize: 13.5,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                            }}
+                          >
+                            <Bell size={15} />
+                            桌面端托盘与系统通知
+                          </h4>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                              <input
+                                type="checkbox"
+                                checked={form.minimizeToTray}
+                                onChange={(e) =>
+                                  setForm({ ...form, minimizeToTray: e.target.checked })
                                 }
-                              }}
-                            >
-                              <LogIn size={12} />
-                              {loggedIn ? '重新登录' : '登录'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={busyAccountKey !== null}
-                              onClick={async () => {
-                                setBusyAccountKey(`order:${plat.key}`);
-                                setAccountNotice('');
-                                try {
-                                  const res = await openOrderLoginViaDesktop(plat.key);
-                                  await refreshLoginState();
-                                  setAccountNotice(
-                                    res.loggedIn
-                                      ? `${plat.label} 订单页已完成登录，可自动同步运单与物流。`
-                                      : `已关闭 ${plat.label} 订单页登录窗口。`
-                                  );
-                                } finally {
-                                  setBusyAccountKey(null);
+                              />
+                              关闭主窗口时最小化到系统托盘（保持后台自动盯盘与采集）
+                            </label>
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                              <input
+                                type="checkbox"
+                                checked={form.desktopNotifications}
+                                onChange={(e) =>
+                                  setForm({ ...form, desktopNotifications: e.target.checked })
                                 }
-                              }}
-                            >
-                              订单页登录
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost"
-                              disabled={busyAccountKey !== null || !loggedIn}
-                              onClick={async () => {
-                                setBusyAccountKey(`clear:${plat.key}`);
-                                setAccountNotice('');
-                                try {
-                                  const res = await clearPlatformCookies(plat.key);
-                                  await refreshLoginState();
-                                  setAccountNotice(
-                                    res.ok
-                                      ? `已清除 ${plat.label} 登录态（共移除 ${res.removed} 条 Cookie）。`
-                                      : res.error || `清除 ${plat.label} 登录态失败`
-                                  );
-                                } finally {
-                                  setBusyAccountKey(null);
-                                }
-                              }}
-                            >
-                              <LogOut size={12} />
-                              退出登录
-                            </button>
+                              />
+                              开启 Windows 桌面原生弹窗提醒（降价 / 价保退差 / 物流变动）
+                            </label>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={testingNotify}
+                                onClick={async () => {
+                                  setTestingNotify(true);
+                                  setStatusMsg('');
+                                  try {
+                                    const res = await testDesktopNotification();
+                                    setStatusMsg(
+                                      res.ok
+                                        ? '已触发桌面测试通知，请查看系统右下角通知提示。'
+                                        : res.error || '发送桌面测试通知失败'
+                                    );
+                                  } finally {
+                                    setTestingNotify(false);
+                                  }
+                                }}
+                              >
+                                <Bell size={13} />
+                                {testingNotify ? '发送中...' : '发送测试桌面通知'}
+                              </button>
+                              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                                记得点击底部「保存设置」使托盘与通知开关持久化生效
+                              </span>
+                            </div>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                  {accountNotice && (
-                    <div style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-secondary)' }}>
-                      {accountNotice}
+
+                        <hr className="settings-section-divider" />
+                      </>
+                    )}
+
+                    <div>
+                      <h4 style={{ margin: '0 0 8px', fontSize: 13.5 }}>版本与更新</h4>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={checkingUpdate}
+                          onClick={handleCheckUpdate}
+                        >
+                          {checkingUpdate ? '检查中...' : '检查更新'}
+                        </button>
+                        <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                          当前版本 v{APP_VERSION}
+                        </span>
+                        {updateMsg && (
+                          <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{updateMsg}</span>
+                        )}
+                        {updateReleaseUrl && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              const desktopBridge = (
+                                window as unknown as {
+                                  plDesktop?: { openExternal?: (url: string) => Promise<{ ok: boolean; error?: string }> };
+                                }
+                              ).plDesktop;
+                              if (desktopBridge?.openExternal) void desktopBridge.openExternal(updateReleaseUrl);
+                              else window.open(updateReleaseUrl, '_blank', 'noreferrer');
+                            }}
+                          >
+                            <Download size={14} /> 下载更新
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
+                  </>
+                )}
 
-                <hr style={{ border: 'none', borderTop: '1px solid var(--border)', width: '100%' }} />
-              </>
-            )}
-
-            <div>
-              <h4 style={{ margin: '0 0 6px', fontSize: 13.5 }}>通用大模型接入（填入 API URL + Key 自动选模型）</h4>
+                {activeTab === 'ai' && (
+                  <>
+                    <div>
+                      <h4 style={{ margin: '0 0 6px', fontSize: 13.5 }}>通用大模型接入（填入 API URL + Key 自动选模型）</h4>
               <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-muted)' }}>
                 统一兼容 OpenAI 协议。选一个服务商预设或自填兼容 Base URL 与 Key，点「拉取可选模型」即可选择对应模型；留空 Key 时自动用本地规则引擎兜底。
               </p>
@@ -687,72 +827,11 @@ export function SettingsDrawer({
                 </div>
               </div>
             </div>
+                  </>
+                )}
 
-            <hr style={{ border: 'none', borderTop: '1px solid var(--border)', width: '100%' }} />
-
-            {desktop && (
-              <>
-                <div>
-                  <h4 style={{ margin: '0 0 8px', fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <Bell size={15} />
-                    桌面端托盘与系统通知
-                  </h4>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-                      <input
-                        type="checkbox"
-                        checked={form.minimizeToTray}
-                        onChange={(e) =>
-                          setForm({ ...form, minimizeToTray: e.target.checked })
-                        }
-                      />
-                      关闭主窗口时最小化到系统托盘（保持后台自动盯盘与采集）
-                    </label>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-                      <input
-                        type="checkbox"
-                        checked={form.desktopNotifications}
-                        onChange={(e) =>
-                          setForm({ ...form, desktopNotifications: e.target.checked })
-                        }
-                      />
-                      开启 Windows 桌面原生弹窗提醒（降价 / 价保退差 / 物流变动）
-                    </label>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={testingNotify}
-                        onClick={async () => {
-                          setTestingNotify(true);
-                          setStatusMsg('');
-                          try {
-                            const res = await testDesktopNotification();
-                            setStatusMsg(
-                              res.ok
-                                ? '已触发桌面测试通知，请查看系统右下角通知提示。'
-                                : res.error || '发送桌面测试通知失败'
-                            );
-                          } finally {
-                            setTestingNotify(false);
-                          }
-                        }}
-                      >
-                        <Bell size={13} />
-                        {testingNotify ? '发送中...' : '发送测试桌面通知'}
-                      </button>
-                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                        记得点击底部「保存设置」使托盘与通知开关持久化生效
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <hr style={{ border: 'none', borderTop: '1px solid var(--border)', width: '100%' }} />
-              </>
-            )}
-
-            <div>
+                {activeTab === 'alerts' && (
+                  <div>
               <h4 style={{ margin: '0 0 8px', fontSize: 13.5 }}>降价与价保退差推送 Webhook</h4>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div className="field">
@@ -825,11 +904,11 @@ export function SettingsDrawer({
                   </div>
                 </div>
               </div>
-            </div>
+                  </div>
+                )}
 
-            <hr style={{ border: 'none', borderTop: '1px solid var(--border)', width: '100%' }} />
-
-            <div>
+                {activeTab === 'logistics' && (
+                  <div>
               <h4 style={{ margin: '0 0 6px', fontSize: 13.5 }}>物流监控与快递查询 API（混合模式）</h4>
               <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-muted)' }}>
                 桌面端内置京东/淘宝/拼多多订单同步；若填了快递单号，也可配置快递100 / 快递鸟 Key 让后端定时追踪轨迹并推送已发货、派送中、已签收与滞留告警到上方 Webhook。
@@ -894,10 +973,11 @@ export function SettingsDrawer({
                 </div>
               </div>
             </div>
+                )}
 
-            <hr style={{ border: 'none', borderTop: '1px solid var(--border)', width: '100%' }} />
-
-            <div>
+                {activeTab === 'data' && (
+                  <>
+                    <div>
               <h4 style={{ margin: '0 0 8px', fontSize: 13.5 }}>数据备份与恢复（本地全量 JSON）</h4>
               <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-muted)' }}>
                 一键导出全部商品组、跨平台报价、历史价格曲线、AI 会话记录与长期偏好记忆，换机或防误删随时恢复。
@@ -975,7 +1055,7 @@ export function SettingsDrawer({
                       const confirmTip =
                         restoreMode === 'replace'
                           ? `确定用「${file.name}」覆盖恢复全部本地数据吗？现有未备份的修改将被替换。`
-                          : `确定将「${file.name}」合并导入到当前账本吗？`;
+                          : `确定将「${file.name}」合并导入到当前关注清单吗？`;
                       if (!confirm(confirmTip)) return;
 
                       setRestoring(true);
@@ -1014,7 +1094,7 @@ export function SettingsDrawer({
             <hr style={{ border: 'none', borderTop: '1px solid var(--border)', width: '100%' }} />
 
             <div>
-              <h4 style={{ margin: '0 0 8px', fontSize: 13.5 }}>示例数据与账本重置</h4>
+              <h4 style={{ margin: '0 0 8px', fontSize: 13.5 }}>示例数据与数据重置</h4>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
                   type="button"
@@ -1040,35 +1120,39 @@ export function SettingsDrawer({
                   }}
                 >
                   <Trash2 size={14} />
-                  清空全部账本
+                  清空全部数据
                 </button>
               </div>
             </div>
+                  </>
+                )}
 
-            {statusMsg && (
-              <div
-                style={{
-                  padding: '9px 12px',
-                  borderRadius: 6,
-                  background: 'var(--bg-subtle)',
-                  fontSize: 12.5,
-                  color: 'var(--ink-primary)',
-                }}
-              >
-                {statusMsg}
+                {statusMsg && (
+                  <div
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: 6,
+                      background: 'var(--bg-subtle)',
+                      fontSize: 12.5,
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
+                    {statusMsg}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          <div className="modal-footer">
-            {!isPage && onClose && (
-              <button type="button" className="btn" onClick={onClose}>
-                关闭
-              </button>
-            )}
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? '保存中...' : '保存设置'}
-            </button>
+              <div className="modal-footer">
+                {!isPage && onClose && (
+                  <button type="button" className="btn" onClick={onClose}>
+                    关闭
+                  </button>
+                )}
+                <button type="submit" className="btn btn-primary" disabled={saving}>
+                  {saving ? '保存中...' : '保存设置'}
+                </button>
+              </div>
+            </div>
           </div>
         </form>
       </div>

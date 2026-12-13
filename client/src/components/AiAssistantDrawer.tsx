@@ -397,6 +397,21 @@ function ThinkingBlock({
   durationMs: number | null;
   onToggle: () => void;
 }) {
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const stickBottomRef = useRef(true);
+
+  useEffect(() => {
+    if (streaming && expanded) {
+      stickBottomRef.current = true;
+    }
+  }, [streaming, expanded]);
+
+  useEffect(() => {
+    if (expanded && streaming && stickBottomRef.current && bodyRef.current) {
+      bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+    }
+  }, [thinking, streaming, expanded]);
+
   if (!thinking && !streaming) return null;
   const secLabel = durationMs !== null ? ` (${(durationMs / 1000).toFixed(1)}s)` : '';
   return (
@@ -413,7 +428,15 @@ function ThinkingBlock({
         {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
       {expanded && (
-        <div className="ai-think-body">
+        <div
+          ref={bodyRef}
+          className={`ai-think-body ${streaming ? 'is-streaming' : 'is-history'}`}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stickBottomRef.current =
+              el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          }}
+        >
           {thinking || '正在整合平台报价、预算与配置边界...'}
           {streaming && !thinking ? null : streaming ? <span className="stream-cursor" /> : null}
         </div>
@@ -472,6 +495,7 @@ export function AiAssistantDrawer({
   const [sending, setSending] = useState(false);
   const [streamDraft, setStreamDraft] = useState<StreamDraftState | null>(null);
   const [streamThinkingExpanded, setStreamThinkingExpanded] = useState(true);
+  const userToggledStreamThinkingRef = useRef(false);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [errorTip, setErrorTip] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
@@ -676,11 +700,12 @@ export function AiAssistantDrawer({
     return () => clearInterval(timer);
   }, [sending]);
 
+  const hasStreamThinking = Boolean(streamDraft?.thinking);
   useEffect(() => {
     if (open && stickToBottomRef.current) {
       bottomRef.current?.scrollIntoView({ behavior: sending ? 'auto' : 'smooth' });
     }
-  }, [messages, streamDraft?.content, streamDraft?.thinking, streamDraft?.steps.length, open, sending]);
+  }, [messages, streamDraft?.content, hasStreamThinking, streamDraft?.steps.length, open, sending]);
 
   useEffect(() => {
     if (!open && abortRef.current) {
@@ -892,6 +917,8 @@ export function AiAssistantDrawer({
           createdAt: new Date().toISOString(),
         },
       ]);
+      userToggledStreamThinkingRef.current = false;
+      setStreamThinkingExpanded(true);
       setStreamDraft({
         steps: [],
         thinking: '',
@@ -923,7 +950,11 @@ export function AiAssistantDrawer({
               prev ? { ...prev, thinking: prev.thinking + ev.delta } : prev
             );
           } else if (ev.type === 'content_delta') {
+            const isFirstContent = accContent.length === 0 && ev.delta.length > 0;
             accContent += ev.delta;
+            if (isFirstContent && !userToggledStreamThinkingRef.current) {
+              setStreamThinkingExpanded(false);
+            }
             setStreamDraft((prev) =>
               prev ? { ...prev, content: prev.content + ev.delta } : prev
             );
@@ -1344,7 +1375,7 @@ export function AiAssistantDrawer({
               color: 'var(--ink-secondary)',
             }}
           >
-            不知道买什么型号、或纠结配置差异时，告诉我<strong>用途、预算或纠结项</strong>。助手会自动结合你的比价账本、长期偏好记忆与全网好价爆料流式分析，推荐型号可一键去三平台搜同款。
+            不知道买什么型号、或纠结配置差异时，告诉我<strong>用途、预算或纠结项</strong>。助手会自动结合你的关注商品、长期偏好记忆与全网好价爆料流式分析，推荐型号可一键去三平台搜同款。
           </div>
 
           {activeGroupName && messages.length === 0 && !streamDraft && (
@@ -1485,7 +1516,7 @@ export function AiAssistantDrawer({
                                     onSelectGroup(savedNote.groupId);
                                   }}
                                 >
-                                  去账本查看
+                                  查看关注商品
                                 </button>
                               )}
                             </div>
@@ -1771,7 +1802,10 @@ export function AiAssistantDrawer({
                     expanded={streamThinkingExpanded}
                     streaming={!streamDraft.content}
                     durationMs={streamDraft.elapsedMs}
-                    onToggle={() => setStreamThinkingExpanded((v) => !v)}
+                    onToggle={() => {
+                      userToggledStreamThinkingRef.current = true;
+                      setStreamThinkingExpanded((v) => !v);
+                    }}
                   />
                   {streamDraft.content && (
                     <RenderMarkdown text={streamDraft.content} streaming={sending} />
@@ -1904,7 +1938,7 @@ export function AiAssistantDrawer({
                   title={
                     enableWebSearch
                       ? '已开启实时联网搜索（回答前先查最新机型与发布动态）'
-                      : '已关闭实时联网搜索（仅结合账本与记忆回答）'
+                      : '已关闭实时联网搜索（仅结合关注商品与记忆回答）'
                   }
                 >
                   <Globe size={12} />

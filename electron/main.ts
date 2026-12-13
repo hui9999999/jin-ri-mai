@@ -500,7 +500,7 @@ async function captureFromCommerceWindow(child: BrowserWindow): Promise<void> {
       });
     }
     showDesktopNotification(
-      payload.action === 'updated' ? '已更新账本报价' : '已收录到今日买',
+      payload.action === 'updated' ? '已更新关注商品报价' : '已加入关注商品',
       `${groupName}（¥${ext.price}）`,
       groupId
     );
@@ -527,7 +527,7 @@ function openCommerceWindow(url: string): void {
   child.setMenu(
     Menu.buildFromTemplate([
       {
-        label: '📌 收录当前商品到今日买',
+        label: '📌 加入关注商品',
         click: () => void captureFromCommerceWindow(child),
       },
       {

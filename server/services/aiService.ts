@@ -1154,7 +1154,7 @@ export async function streamGlobalBuyingGuide(params: {
   pushStep({
     id: 'ledger',
     icon: 'ledger',
-    label: '读取本地比价账本与历史关注',
+    label: '读取本地关注商品与历史报价',
     status: 'running',
   });
   const ledgerSummaryLines = watchlistGroups.slice(0, 6).map((g) => {
@@ -1168,7 +1168,7 @@ export async function streamGlobalBuyingGuide(params: {
   pushStep({
     id: 'ledger',
     icon: 'ledger',
-    label: '读取本地比价账本与历史关注',
+    label: '读取本地关注商品与历史报价',
     detail: [
       `已关联 ${watchlistGroups.length} 个比价组`,
       enabledMemoryCount > 0 ? `已载入 ${enabledMemoryCount} 条偏好记忆` : null,
@@ -1384,7 +1384,7 @@ ${weatherBlock}${memoryBlock}${summaryBlock}
 【实时联网检索结果（务必优先以当前日期与以下最新联网信息为准，禁止拿几个月前的旧代产品充当最新款）】
 ${webContext}
 
-【当前比价账本上下文】
+【当前关注商品上下文】
 ${contextGroup ? `当前选中商品组：「${contextGroup.name}」（分类：${contextGroup.category}，规格：${contextGroup.specSummary || '未注明'}）` : '暂无选中特定商品组'}
 已有关注清单：
 ${ledgerSummaryLines.length > 0 ? ledgerSummaryLines.join('\n') : '暂无'}
@@ -1503,7 +1503,7 @@ ${smzdmContext}
   if (!llmSucceeded && !signal?.aborted) {
     const local = generateLocalBuyingGuide(question, contextGroup?.name, smzdmHints);
     const visionPrefixThinking = hasImage
-      ? `0. 图片识别状态：已收到上传的商品图片，但当前未配置支持视觉识图的大模型（或所选模型 ${model} 不支持图片输入），本地引擎无法直接解析像素，将基于你的文字与账本上下文给出选购建议。\n`
+      ? `0. 图片识别状态：已收到上传的商品图片，但当前未配置支持视觉识图的大模型（或所选模型 ${model} 不支持图片输入），本地引擎无法直接解析像素，将基于你的文字与关注商品上下文给出选购建议。\n`
       : '';
     const visionPrefixReply = hasImage
       ? `> 已收到你上传的商品图片。当前未配置支持视觉识图的大模型（或所选模型 \`${model}\` 不支持图片输入），请点击右上角 **「配置模型」** 填入支持识图的视觉模型（如 \`gpt-4o-mini\` / \`qwen-vl-max\` / \`glm-4v-flash\`）后即可直接识图读参数与价格。\n\n`

@@ -178,9 +178,14 @@ export function WatchlistRail({
                 {backfillingImages ? '补图中' : `补图(${missingImageCount})`}
               </button>
             )}
-            <button type="button" className="btn btn-sm" onClick={onCreateGroup}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={onCreateGroup}
+              title="新建关注商品组 / 录入报价"
+            >
               <Plus size={14} />
-              新建比价组
+              新建
             </button>
           </div>
         </div>
@@ -247,15 +252,6 @@ export function WatchlistRail({
           >
             防坑({fakeCount})
           </button>
-          {archivedCount > 0 && (
-            <button
-              type="button"
-              className={`filter-tab ${filter === 'archived' ? 'active' : ''}`}
-              onClick={() => onFilterChange('archived')}
-            >
-              归档({archivedCount})
-            </button>
-          )}
         </div>
       </div>
 
@@ -307,10 +303,42 @@ export function WatchlistRail({
                     <span className="rail-price num">
                       {formatYuan(g.lowestNetPrice)}
                     </span>
-                    <MiniSparkline
-                      values={g.sparkline}
-                      alert={g.fakeDiscountDetected}
-                    />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      {(() => {
+                        if (g.sparkline.length >= 2 && g.lowestNetPrice !== null) {
+                          const prev = g.sparkline[g.sparkline.length - 2];
+                          const delta = Math.round((g.lowestNetPrice - prev) * 100) / 100;
+                          const minSpark = Math.min(...g.sparkline);
+                          const maxSpark = Math.max(...g.sparkline);
+                          if (delta <= -1) {
+                            return (
+                              <span className="rail-delta is-down num" title="较上次记录下降">
+                                ↓{formatYuan(Math.abs(delta))}
+                              </span>
+                            );
+                          }
+                          if (delta >= 1) {
+                            return (
+                              <span className="rail-delta is-up num" title="较上次记录上涨">
+                                ↑{formatYuan(delta)}
+                              </span>
+                            );
+                          }
+                          if (g.lowestNetPrice <= minSpark && maxSpark > minSpark) {
+                            return (
+                              <span className="pill pill-deal" style={{ padding: '0 5px', fontSize: 10 }}>
+                                近低
+                              </span>
+                            );
+                          }
+                        }
+                        return null;
+                      })()}
+                      <MiniSparkline
+                        values={g.sparkline}
+                        alert={g.fakeDiscountDetected}
+                      />
+                    </div>
                   </div>
 
                   <div className="rail-meta-row">
@@ -451,6 +479,20 @@ export function WatchlistRail({
           ))
         )}
       </div>
+      {(archivedCount > 0 || filter === 'archived') && (
+        <div className="rail-footer">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ width: '100%', justifyContent: 'center', fontSize: 12, color: 'var(--ink-muted)' }}
+            onClick={() => onFilterChange(filter === 'archived' ? 'watching' : 'archived')}
+          >
+            {filter === 'archived'
+              ? '← 返回盯盘列表'
+              : `查看已归档（${archivedCount}）`}
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

@@ -4,10 +4,14 @@ import {
   ArchiveRestore,
   Bot,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Layers,
   MoreHorizontal,
   NotebookPen,
+  Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   ShoppingBag,
 } from 'lucide-react';
@@ -161,8 +165,10 @@ export function App() {
   const [notesDraft, setNotesDraft] = useState('');
   const [savingNotes, setSavingNotes] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [mergeSubmenuOpen, setMergeSubmenuOpen] = useState(false);
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const [backfillingImages, setBackfillingImages] = useState(false);
+  const [onboardingOpenSeq, setOnboardingOpenSeq] = useState(0);
 
   // Quick Import Modal
   const [importOpen, setImportOpen] = useState(false);
@@ -234,10 +240,14 @@ export function App() {
     setModelFilter('__ALL__');
     setNotesOpen(false);
     setHeaderMenuOpen(false);
+    setMergeSubmenuOpen(false);
   }, [selectedId]);
 
   useEffect(() => {
-    if (!headerMenuOpen) return;
+    if (!headerMenuOpen) {
+      setMergeSubmenuOpen(false);
+      return;
+    }
     const onDocDown = (e: MouseEvent) => {
       if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
         setHeaderMenuOpen(false);
@@ -731,6 +741,17 @@ export function App() {
         ? `已将「${res.detail.group.name}」心理目标价设为 ¥${nextVal}`
         : `已清除「${res.detail.group.name}」的心理目标价`
     );
+  };
+
+  const handleRenameGroup = async (groupId: string, nextName: string) => {
+    const clean = nextName.trim();
+    if (!clean) return;
+    const res = await api.updateGroup(groupId, { name: clean });
+    if (selectedIdRef.current === groupId) {
+      setDetail(res.detail);
+    }
+    await refreshGroups(selectedIdRef.current);
+    setBannerNotice(`已将商品组重命名为「${res.detail.group.name}」`);
   };
 
   const handleMarkPurchased = async (
@@ -1670,7 +1691,11 @@ export function App() {
         />
 
         <div
-          className={`app-page-body ${activePage === 'ai' || activePage === 'ledger' ? 'is-locked-scroll' : ''}`}
+          className={`app-page-body ${
+            activePage === 'ai' || activePage === 'ledger' || activePage === 'settings'
+              ? 'is-locked-scroll'
+              : ''
+          }`}
         >
           <Suspense fallback={null}>
             {activePage === 'search' && (
@@ -1727,23 +1752,62 @@ export function App() {
 
               <main className="stage">
                 {!detail ? (
-                  <div className="panel empty-state">
-                    <h2 style={{ margin: '0 0 8px', color: 'var(--ink-primary)' }}>
+                  <div className="panel empty-state ledger-empty-hero">
+                    <h2 style={{ margin: '0 0 8px', color: 'var(--ink-primary)', fontSize: 18 }}>
                       欢迎使用今日买
                     </h2>
-                    <p style={{ margin: '0 0 16px' }}>
-                      在顶部搜索框直接输入商品名称，即可一键把京东、淘宝/天猫、拼多多的商品并排展示比价；也可以粘贴商品链接、分享口令或购物车截图录入。
+                    <p style={{ margin: '0 0 18px', maxWidth: 520, color: 'var(--ink-muted)', lineHeight: 1.6 }}>
+                      在顶部搜索框直接输入商品名即可三平台并发比低价；也可以粘贴商品链接、口令或购物车截图，或者让 AI 帮你挑型号。
                     </p>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => {
-                        setImportPrefill({});
-                        setImportOpen(true);
-                      }}
-                    >
-                      录入第一件商品
-                    </button>
+                    <div className="ledger-empty-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => setActivePage('search')}
+                      >
+                        <Search size={14} />
+                        去三平台搜同款
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setActivePage('ai')}
+                      >
+                        <Bot size={14} color="var(--accent-deal)" />
+                        问 AI 选购助手
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => {
+                          setImportPrefill({});
+                          setImportOpen(true);
+                        }}
+                      >
+                        <Plus size={14} />
+                        粘贴链接 / 识图录入
+                      </button>
+                    </div>
+                    <div className="ledger-empty-samples">
+                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                        试试直接搜：
+                      </span>
+                      {[
+                        'iPhone 16 Pro 256G',
+                        '机械革命无界 14X',
+                        '石头扫地机器人',
+                        '徕芬 SE 吹风机',
+                      ].map((kw) => (
+                        <button
+                          key={kw}
+                          type="button"
+                          className="preset-chip"
+                          onClick={() => void handleLiveSearch(kw)}
+                        >
+                          {kw}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
                   <>
@@ -1916,8 +1980,16 @@ export function App() {
                       prefetchingSkuIds={prefetchingSkuOfferIds}
                       modelFilter={modelFilter}
                       userMemories={userMemories}
+                      health={chartContext ? chartContext.health : detail.health}
+                      targetPrice={detail.group.targetPrice}
+                      checkingPrices={checkingPrices}
                       onModelFilterChange={setModelFilter}
                       onSortChange={setSortBy}
+                      onRenameGroup={(nextName) => handleRenameGroup(detail.group.id, nextName)}
+                      onUpdateTargetPrice={(val) =>
+                        handleUpdateGroupTargetPrice(detail.group.id, val)
+                      }
+                      onCheckAllOffers={() => void handleCheckGroup()}
                       onUpdateOffer={handleUpdateOffer}
                       onRefreshOffer={handleRefreshOffer}
                       onDeleteOffer={handleDeleteOffer}
@@ -1958,28 +2030,13 @@ export function App() {
                               className="btn btn-sm btn-ghost"
                               aria-expanded={headerMenuOpen}
                               aria-label="更多商品组操作"
-                              title="更多操作（刷新/合并/归档）"
+                              title="更多操作（合并/归档）"
                               onClick={() => setHeaderMenuOpen((v) => !v)}
                             >
                               <MoreHorizontal size={15} />
                             </button>
                             {headerMenuOpen && (
                               <div className="stage-more-menu" role="menu">
-                                {detail.offers.length > 1 && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm btn-ghost"
-                                    style={{ justifyContent: 'flex-start', width: '100%' }}
-                                    disabled={checkingPrices}
-                                    onClick={() => {
-                                      setHeaderMenuOpen(false);
-                                      void handleCheckGroup();
-                                    }}
-                                  >
-                                    <RefreshCw size={14} color="var(--ink-muted)" />
-                                    {checkingPrices ? '巡检中...' : '全部刷新价格'}
-                                  </button>
-                                )}
                                 {detail.group.status === 'watching' &&
                                   detail.offers.length === 0 && (
                                     <button
@@ -1996,43 +2053,58 @@ export function App() {
                                     </button>
                                   )}
                                 {groups.length > 1 && (
-                                  <select
-                                    className="btn btn-sm"
-                                    style={{ width: '100%', textAlign: 'left' }}
-                                    aria-label="合并到其他比价组"
-                                    value=""
-                                    onChange={async (e) => {
-                                      const targetId = e.target.value;
-                                      if (!targetId) return;
-                                      setHeaderMenuOpen(false);
-                                      const res = await api.mergeGroups(
-                                        detail.group.id,
-                                        targetId
-                                      );
-                                      setGroups(res.groups);
-                                      setSelectedId(res.targetGroup.id);
-                                      setDetail(res.detail);
-                                      await refreshAlerts();
-                                      setBannerNotice(
-                                        `已合并到「${res.targetGroup.name}」关注商品。`
-                                      );
-                                    }}
-                                  >
-                                    <option value="">合并到其他组…</option>
-                                    {groups
-                                      .filter((g) => g.id !== detail.group.id)
-                                      .map((g) => {
-                                        const shortName =
-                                          g.name.length > 16
-                                            ? `${g.name.slice(0, 16)}…`
-                                            : g.name;
-                                        return (
-                                          <option key={g.id} value={g.id} title={g.name}>
-                                            并入：{shortName}
-                                          </option>
-                                        );
-                                      })}
-                                  </select>
+                                  <div>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-ghost"
+                                      style={{ justifyContent: 'space-between', width: '100%' }}
+                                      aria-expanded={mergeSubmenuOpen}
+                                      onClick={() => setMergeSubmenuOpen((v) => !v)}
+                                    >
+                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                        <Layers size={14} color="var(--ink-muted)" />
+                                        合并到其他组
+                                      </span>
+                                      <ChevronRight
+                                        size={13}
+                                        style={{
+                                          transform: mergeSubmenuOpen ? 'rotate(90deg)' : undefined,
+                                          transition: 'transform 0.15s ease',
+                                        }}
+                                      />
+                                    </button>
+                                    {mergeSubmenuOpen && (
+                                      <div className="stage-merge-submenu">
+                                        {groups
+                                          .filter((g) => g.id !== detail.group.id)
+                                          .map((g) => (
+                                            <button
+                                              key={g.id}
+                                              type="button"
+                                              className="btn btn-sm btn-ghost stage-merge-option"
+                                              title={g.name}
+                                              onClick={async () => {
+                                                setHeaderMenuOpen(false);
+                                                setMergeSubmenuOpen(false);
+                                                const res = await api.mergeGroups(
+                                                  detail.group.id,
+                                                  g.id
+                                                );
+                                                setGroups(res.groups);
+                                                setSelectedId(res.targetGroup.id);
+                                                setDetail(res.detail);
+                                                await refreshAlerts();
+                                                setBannerNotice(
+                                                  `已合并到「${res.targetGroup.name}」关注商品。`
+                                                );
+                                              }}
+                                            >
+                                              {g.name}
+                                            </button>
+                                          ))}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                                 <button
                                   type="button"
@@ -2139,6 +2211,9 @@ export function App() {
                       health={chartContext ? chartContext.health : detail.health}
                       targetPrice={detail.group.targetPrice}
                       activeModelLabel={chartContext?.activeModelLabel}
+                      onUpdateTargetPrice={(val) =>
+                        handleUpdateGroupTargetPrice(detail.group.id, val)
+                      }
                       onUpdateSnapshot={handleUpdateSnapshot}
                       onDeleteSnapshot={handleDeleteSnapshot}
                     />
@@ -2215,6 +2290,7 @@ export function App() {
             <SettingsDrawer
               open={activePage === 'settings'}
               mode="page"
+              onOpenOnboarding={() => setOnboardingOpenSeq((n) => n + 1)}
               onDemoChanged={async () => {
                 await refreshGroups(null);
                 await refreshAlerts();
@@ -2257,7 +2333,7 @@ export function App() {
         />
       </Suspense>
 
-      <Onboarding />
+      <Onboarding forceOpenSeq={onboardingOpenSeq} />
       <UpdatePrompt />
     </div>
   );

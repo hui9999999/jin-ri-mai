@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Calculator,
+  Check,
   ChevronDown,
   ExternalLink,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -11,6 +13,7 @@ import {
   ShoppingBag,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import { calculateNetPrice, enrichAndRankOffers } from '@shared/pricing';
 import { resolveProductOpenUrl } from '@shared/parser';
@@ -20,11 +23,27 @@ import type {
   OfferSkuOption,
   Platform,
   PlatformOffer,
+  PriceHealthReport,
   PromoRules,
   UserMemory,
 } from '@shared/types';
 import { PlatformBadge, formatYuan } from './PlatformBadge';
 import { ProductThumb } from './ProductThumb';
+
+function formatOfferFreshness(iso?: string): { label: string; isStale: boolean; fullTime: string } | null {
+  if (!iso) return null;
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return null;
+  const diffMs = Math.max(0, Date.now() - ts);
+  const mins = Math.floor(diffMs / 60_000);
+  const fullTime = new Date(ts).toLocaleString();
+  if (mins < 1) return { label: '刚刚更新', isStale: false, fullTime };
+  if (mins < 60) return { label: `${mins}分钟前`, isStale: false, fullTime };
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return { label: `${hours}小时前`, isStale: false, fullTime };
+  const days = Math.floor(hours / 24);
+  return { label: `${days}天前`, isStale: true, fullTime };
+}
 
 function cleanSkuSearchTokens(label: string): string {
   return label
@@ -58,9 +77,15 @@ interface NetPriceMatrixProps {
   prefetchingSkuIds?: string[];
   modelFilter?: string;
   userMemories?: UserMemory[];
+  health?: PriceHealthReport | null;
+  targetPrice?: number | null;
+  checkingPrices?: boolean;
   headerExtraActions?: ReactNode;
   onModelFilterChange?: (next: string) => void;
   onSortChange: (sort: 'netPrice' | 'unitPrice') => void;
+  onRenameGroup?: (nextName: string) => Promise<void> | void;
+  onUpdateTargetPrice?: (nextVal: number | null) => Promise<void> | void;
+  onCheckAllOffers?: () => void;
   onUpdateOffer: (offerId: string, patch: Partial<PlatformOffer>) => Promise<void>;
   onRefreshOffer: (offerId: string) => Promise<void>;
   onDeleteOffer: (offerId: string) => Promise<void>;
@@ -146,9 +171,15 @@ export function NetPriceMatrix({
   prefetchingSkuIds = [],
   modelFilter: controlledModelFilter,
   userMemories = [],
+  health,
+  targetPrice,
+  checkingPrices = false,
   headerExtraActions,
   onModelFilterChange,
   onSortChange,
+  onRenameGroup,
+  onUpdateTargetPrice,
+  onCheckAllOffers,
   onUpdateOffer,
   onRefreshOffer,
   onDeleteOffer,
@@ -163,6 +194,14 @@ export function NetPriceMatrix({
   const [saving, setSaving] = useState(false);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
 
+  const [renamingGroup, setRenamingGroup] = useState(false);
+  const [groupNameDraft, setGroupNameDraft] = useState(groupName);
+  const [savingGroupName, setSavingGroupName] = useState(false);
+
+  const [editingTarget, setEditingTarget] = useState(false);
+  const [targetDraft, setTargetDraft] = useState('');
+  const [savingTarget, setSavingTarget] = useState(false);
+
   const [internalModelFilter, setInternalModelFilter] = useState<string>('__ALL__');
   const modelFilter = controlledModelFilter ?? internalModelFilter;
   const setModelFilter = (next: string) => {
@@ -170,12 +209,65 @@ export function NetPriceMatrix({
     else setInternalModelFilter(next);
   };
   const [skuEditingId, setSkuEditingId] = useState<string | null>(null);
+  const [manualSkuOpenId, setManualSkuOpenId] = useState<string | null>(null);
   const [customSkuInput, setCustomSkuInput] = useState('');
   const [fetchingSkusId, setFetchingSkusId] = useState<string | null>(null);
   const [selectingSkuKey, setSelectingSkuKey] = useState<string | null>(null);
   const [skuNoticeMap, setSkuNoticeMap] = useState<Record<string, string>>({});
   const [pendingDimsMap, setPendingDimsMap] = useState<Record<string, Record<string, string>>>({});
   const [autoFetchedIds, setAutoFetchedIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setRenamingGroup(false);
+    setGroupNameDraft(groupName);
+    setEditingTarget(false);
+    setTargetDraft(targetPrice ? String(targetPrice) : '');
+    setManualSkuOpenId(null);
+  }, [groupName, targetPrice]);
+
+  const commitRenameGroup = async () => {
+    if (!onRenameGroup || savingGroupName) {
+      setRenamingGroup(false);
+      return;
+    }
+    const clean = groupNameDraft.trim();
+    if (!clean || clean === groupName.trim()) {
+      setRenamingGroup(false);
+      setGroupNameDraft(groupName);
+      return;
+    }
+    setSavingGroupName(true);
+    try {
+      await onRenameGroup(clean);
+      setRenamingGroup(false);
+    } finally {
+      setSavingGroupName(false);
+    }
+  };
+
+  const commitTargetEdit = async () => {
+    if (!onUpdateTargetPrice || savingTarget) {
+      setEditingTarget(false);
+      return;
+    }
+    const raw = targetDraft.trim();
+    const nextVal = raw === '' ? null : Number(raw);
+    if (nextVal !== null && (!Number.isFinite(nextVal) || nextVal <= 0)) {
+      setEditingTarget(false);
+      return;
+    }
+    if (nextVal === (targetPrice ?? null)) {
+      setEditingTarget(false);
+      return;
+    }
+    setSavingTarget(true);
+    try {
+      await onUpdateTargetPrice(nextVal);
+      setEditingTarget(false);
+    } finally {
+      setSavingTarget(false);
+    }
+  };
 
   const modelCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -208,6 +300,8 @@ export function NetPriceMatrix({
       setSkuEditingId(null);
       return;
     }
+    setEditingId(null);
+    setDraft(null);
     setSkuEditingId(offer.id);
     setCustomSkuInput(offer.skuLabel || '');
     const existingGroups = offer.skuGroups ?? [];
@@ -239,7 +333,7 @@ export function NetPriceMatrix({
       if (!res.ok) {
         setSkuNoticeMap((prev) => ({
           ...prev,
-          [offer.id]: res.error || '未能读取该页面可选型号（请先在浏览器打开商品页登录）',
+          [offer.id]: res.error || '未能读取该页面可选型号（请先打开商品页或在「系统设置 → 账号与桌面」完成平台登录）',
         }));
       } else if (res.groups && res.groups.length > 0) {
         setPendingDimsMap((prev) => ({
@@ -271,6 +365,7 @@ export function NetPriceMatrix({
       setEditingId(null);
       setDraft(null);
     } else {
+      setSkuEditingId(null);
       setEditingId(offer.id);
       setDraft(makeDraft(offer));
     }
@@ -330,30 +425,89 @@ export function NetPriceMatrix({
   return (
     <section className="panel">
       <div className="panel-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
           <ProductThumb
             src={groupImageUrl || offers.find((o) => Boolean(o.imageUrl))?.imageUrl}
             alt={groupName}
             size={28}
           />
-          <h2 className="panel-title" style={{ minWidth: 0, flexWrap: 'wrap' }}>
-            <span>{groupName}</span>
-            {offers.length > 0 && (
-              <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink-muted)' }}>
-                ({offers.length})
-              </span>
-            )}
-            {statusBadgeText && (
-              <span
-                className={groupStatus === 'purchased' ? 'pill pill-deal' : 'pill pill-neutral'}
-                style={{ fontSize: 11 }}
+          {renamingGroup ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
+              <input
+                type="text"
+                autoFocus
+                className="group-title-inline-input"
+                value={groupNameDraft}
+                disabled={savingGroupName}
+                onChange={(e) => setGroupNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void commitRenameGroup();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setRenamingGroup(false);
+                    setGroupNameDraft(groupName);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn-icon-xs"
+                title="保存组名"
+                disabled={savingGroupName}
+                onClick={() => void commitRenameGroup()}
               >
-                {statusBadgeText}
-              </span>
-            )}
-          </h2>
+                <Check size={13} color="var(--accent-deal)" />
+              </button>
+              <button
+                type="button"
+                className="btn-icon-xs"
+                title="取消"
+                disabled={savingGroupName}
+                onClick={() => {
+                  setRenamingGroup(false);
+                  setGroupNameDraft(groupName);
+                }}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          ) : (
+            <h2 className="panel-title" style={{ minWidth: 0, flexWrap: 'wrap' }}>
+              {onRenameGroup ? (
+                <button
+                  type="button"
+                  className="group-title-edit-trigger"
+                  onClick={() => {
+                    setGroupNameDraft(groupName);
+                    setRenamingGroup(true);
+                  }}
+                  title="点击重命名商品组"
+                >
+                  <span>{groupName}</span>
+                  <Pencil size={12} className="group-title-edit-icon" />
+                </button>
+              ) : (
+                <span>{groupName}</span>
+              )}
+              {offers.length > 0 && (
+                <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink-muted)' }}>
+                  ({offers.length})
+                </span>
+              )}
+              {statusBadgeText && (
+                <span
+                  className={groupStatus === 'purchased' ? 'pill pill-deal' : 'pill pill-neutral'}
+                  style={{ fontSize: 11 }}
+                >
+                  {statusBadgeText}
+                </span>
+              )}
+            </h2>
+          )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {offers.length > 1 && (
             <div className="segmented" role="group" aria-label="排序方式">
               <button
@@ -361,16 +515,37 @@ export function NetPriceMatrix({
                 className={sortBy === 'netPrice' ? 'active' : ''}
                 onClick={() => onSortChange('netPrice')}
               >
-                按真实到手价
+                按到手价
               </button>
               <button
                 type="button"
                 className={sortBy === 'unitPrice' ? 'active' : ''}
                 onClick={() => onSortChange('unitPrice')}
               >
-                按换算单价
+                按单价
               </button>
             </div>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => onSearchModel(groupName)}
+            title="用当前商品名称去三平台搜同款补渠道"
+          >
+            <Search size={12} />
+            搜同款
+          </button>
+          {offers.length > 1 && onCheckAllOffers && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={checkingPrices}
+              onClick={onCheckAllOffers}
+              title="依次刷新本组全部可采集渠道的最新价格"
+            >
+              <RefreshCw size={12} className={checkingPrices ? 'spin' : undefined} />
+              {checkingPrices ? '巡检中...' : '刷新全部'}
+            </button>
           )}
           <button type="button" className="btn btn-primary btn-sm" onClick={onAddOfferClick}>
             <Plus size={14} />
@@ -379,6 +554,139 @@ export function NetPriceMatrix({
           {headerExtraActions}
         </div>
       </div>
+
+      {offers.length > 0 && health && (
+        <div className="group-kpi-bar">
+          <div className="group-kpi-item">
+            <span className="group-kpi-label">当前最低</span>
+            <div className="group-kpi-value-row">
+              <strong className="num">{formatYuan(health.currentLowest)}</strong>
+              {health.gapToAllTimeLow !== null && (
+                health.gapToAllTimeLow <= 0 ? (
+                  <span className="pill pill-deal" style={{ padding: '0 5px', fontSize: 10.5 }}>
+                    当前史低
+                  </span>
+                ) : (
+                  <span className="group-kpi-sub num">
+                    距史低 +{formatYuan(health.gapToAllTimeLow)}
+                  </span>
+                )
+              )}
+            </div>
+          </div>
+
+          <div className="group-kpi-item">
+            <span className="group-kpi-label">历史最低</span>
+            <div className="group-kpi-value-row">
+              <strong className="num">{formatYuan(health.allTimeLow)}</strong>
+              {health.median90d !== null && (
+                <span className="group-kpi-sub num">
+                  90天中位 {formatYuan(health.median90d)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="group-kpi-item">
+            <span className="group-kpi-label">心理目标价</span>
+            {editingTarget ? (
+              <div className="kpi-target-editor">
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  autoFocus
+                  value={targetDraft}
+                  placeholder="留空清除"
+                  disabled={savingTarget}
+                  aria-label="设置心理目标价"
+                  onChange={(e) => setTargetDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void commitTargetEdit();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setEditingTarget(false);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn-icon-xs"
+                  title="保存目标价"
+                  disabled={savingTarget}
+                  onClick={() => void commitTargetEdit()}
+                >
+                  <Check size={12} color="var(--accent-deal)" />
+                </button>
+                <button
+                  type="button"
+                  className="btn-icon-xs"
+                  title="取消"
+                  disabled={savingTarget}
+                  onClick={() => setEditingTarget(false)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ) : onUpdateTargetPrice ? (
+              <button
+                type="button"
+                className="kpi-target-btn"
+                onClick={() => {
+                  setTargetDraft(targetPrice ? String(targetPrice) : '');
+                  setEditingTarget(true);
+                }}
+                title="点击直接设置或修改心理目标价"
+              >
+                <strong
+                  className="num"
+                  style={{
+                    color: health.targetReached ? 'var(--accent-deal)' : 'var(--ink-primary)',
+                  }}
+                >
+                  {targetPrice ? formatYuan(targetPrice) : '点击设置'}
+                </strong>
+                {targetPrice ? (
+                  <span
+                    className={`group-kpi-sub num ${health.targetReached ? 'is-deal' : ''}`}
+                  >
+                    {health.targetReached
+                      ? `已低 ${formatYuan(Math.abs(health.gapToTarget ?? 0))}`
+                      : `差 ${formatYuan(health.gapToTarget)}`}
+                  </span>
+                ) : null}
+                <Pencil size={11} className="kpi-target-edit-icon" />
+              </button>
+            ) : (
+              <div className="group-kpi-value-row">
+                <strong className="num">{targetPrice ? formatYuan(targetPrice) : '未设'}</strong>
+              </div>
+            )}
+          </div>
+
+          <div className="group-kpi-item">
+            <span className="group-kpi-label">促销检测</span>
+            <div className="group-kpi-value-row">
+              <strong
+                style={{
+                  color: health.fakeDiscountDetected
+                    ? 'var(--accent-alert)'
+                    : 'var(--accent-deal)',
+                }}
+              >
+                {health.fakeDiscountDetected ? '疑似先涨后降' : '正常'}
+              </strong>
+              {health.baselinePrice !== null && (
+                <span className="group-kpi-sub num">
+                  常态约 {formatYuan(health.baselinePrice)}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {offers.length === 0 ? (
         <div className="empty-state">
@@ -456,6 +764,7 @@ export function NetPriceMatrix({
               const showListPriceMeta =
                 b.totalDiscount > 0 || Math.abs(b.listPrice - b.netPrice) >= 0.01;
               const openTarget = resolveProductOpenUrl(offer.platform, offer.url, offer.title);
+              const freshness = formatOfferFreshness(offer.lastCheckedAt || offer.updatedAt);
 
               return (
                 <div
@@ -531,6 +840,14 @@ export function NetPriceMatrix({
                               去平台搜
                               <ExternalLink size={11} />
                             </a>
+                          )}
+                          {freshness && (
+                            <span
+                              className={`offer-freshness ${freshness.isStale ? 'is-stale' : ''}`}
+                              title={`上次更新：${freshness.fullTime}${freshness.isStale ? '（已超过24小时，建议刷新核价）' : ''}`}
+                            >
+                              {freshness.label}
+                            </span>
                           )}
                         </div>
 
@@ -733,33 +1050,59 @@ export function NetPriceMatrix({
                             </div>
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <input
-                                value={customSkuInput}
-                                placeholder="手动输入型号，如 20000mAh 22.5W"
-                                style={{
-                                  border: '1px solid var(--border-strong)',
-                                  borderRadius: 'var(--radius-sm)',
-                                  padding: '4px 8px',
-                                  fontSize: 12,
-                                  width: 220,
-                                }}
-                                onChange={(e) => setCustomSkuInput(e.target.value)}
-                              />
-                              <button
-                                type="button"
-                                className="btn btn-primary btn-sm"
-                                onClick={async () => {
-                                  const nextLabel = customSkuInput.trim();
-                                  await onUpdateOffer(offer.id, { skuLabel: nextLabel });
-                                  setModelFilter(nextLabel || '__ALL__');
-                                  setSkuNoticeMap((prev) => ({
-                                    ...prev,
-                                    [offer.id]: `已保存型号「${nextLabel || '标准版'}」`,
-                                  }));
-                                }}
-                              >
-                                保存型号
-                              </button>
+                              {(skuGroups.length === 0 && skuOptions.length === 0) ||
+                              manualSkuOpenId === offer.id ? (
+                                <>
+                                  <input
+                                    value={customSkuInput}
+                                    placeholder="手动输入型号，如 20000mAh 22.5W"
+                                    style={{
+                                      border: '1px solid var(--border-strong)',
+                                      borderRadius: 'var(--radius-sm)',
+                                      padding: '4px 8px',
+                                      fontSize: 12,
+                                      width: 220,
+                                    }}
+                                    onChange={(e) => setCustomSkuInput(e.target.value)}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={async () => {
+                                      const nextLabel = customSkuInput.trim();
+                                      await onUpdateOffer(offer.id, { skuLabel: nextLabel });
+                                      setModelFilter(nextLabel || '__ALL__');
+                                      setSkuNoticeMap((prev) => ({
+                                        ...prev,
+                                        [offer.id]: `已保存型号「${nextLabel || '标准版'}」`,
+                                      }));
+                                    }}
+                                  >
+                                    保存型号
+                                  </button>
+                                  {(skuGroups.length > 0 || skuOptions.length > 0) && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-ghost"
+                                      onClick={() => setManualSkuOpenId(null)}
+                                    >
+                                      收起
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-ghost"
+                                  onClick={() => {
+                                    setCustomSkuInput(offer.skuLabel || '');
+                                    setManualSkuOpenId(offer.id);
+                                  }}
+                                >
+                                  <Pencil size={11} />
+                                  手动输入型号
+                                </button>
+                              )}
                             </div>
                           </div>
 

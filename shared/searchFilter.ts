@@ -29,6 +29,51 @@ const ACCESSORY_KEYWORDS = [
   '维修服务',
 ];
 
+const SECOND_HAND_OR_INSTALLMENT_KEYWORDS = [
+  '二手',
+  '二手机',
+  '准新',
+  '99新',
+  '98新',
+  '95新',
+  '9成新',
+  '8成新',
+  '官翻',
+  '翻新',
+  '展示机',
+  '样机',
+  '测试机',
+  '资源机',
+  '卡贴机',
+  '美版有锁',
+  '有锁机',
+  '闲置',
+  '自用出',
+  '拍拍二手',
+  '拍拍严选',
+  '租机',
+  '租赁',
+  '以租代购',
+  '零首付',
+  '0首付',
+  '免息零首付',
+  '分期首付',
+  '首付',
+  '月租',
+];
+
+export function isSecondHandOrInstallmentItem(
+  keyword: string,
+  item: Pick<LiveSearchItem, 'title' | 'tags'>
+): boolean {
+  const q = (keyword || '').trim();
+  if (/二手|准新|翻新|官翻|展示机|样机|租机|租赁|首付|闲置/i.test(q)) {
+    return false;
+  }
+  const haystack = `${item.title} ${(item.tags ?? []).join(' ')}`;
+  return SECOND_HAND_OR_INSTALLMENT_KEYWORDS.some((kw) => haystack.includes(kw));
+}
+
 function median(values: number[]): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);

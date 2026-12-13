@@ -10,8 +10,10 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { canonicalOfferKey, resolveProductOpenUrl } from '@shared/parser';
+import { isSecondHandOrInstallmentItem } from '@shared/searchFilter';
 import {
   PLATFORM_LABELS,
   type GroupSummary,
@@ -87,7 +89,7 @@ function getSearchTips(keyword: string): string[] {
     ];
   }
   return [
-    '并排对比：拼多多仅采集首屏且缓存 60 分钟；如遇风控，点「打开前台页面处理」刷出商品后会自动同步回来（0 额外后台请求）。',
+    '并排对比：拼多多仅采集首屏且缓存 60 分钟；如遇风控，点「去平台页登录/验证」或「登录后自动重试」刷出商品后会自动同步回来（0 额外后台请求）。',
     '防坑折叠：远低于均价的定金、配件和保护壳会自动折叠到每列底部，避免干扰比低价。',
     '多选合并：等结果出现后，可跨平台勾选几款同规格商品一键合并到关注清单，继续跟踪历史低价。',
   ];
@@ -118,6 +120,14 @@ function formatCooldownClock(untilMs: number, nowMs: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function shouldShowUnitPrice(item: LiveSearchItem): boolean {
+  if (item.unitPrice === null || !item.unitLabel) return false;
+  if (item.unitLabel === '元/件' && Math.abs(item.unitPrice - item.price) < 0.01) {
+    return false;
+  }
+  return true;
+}
+
 const DEFAULT_VISIBLE_LIMIT = 6;
 
 export function LiveSearchView({
@@ -144,7 +154,10 @@ export function LiveSearchView({
   const [viewMode, setViewMode] = useState<'columns' | 'mixed_price' | 'mixed_unit'>('columns');
   const [sortOrder, setSortOrder] = useState<'price_asc' | 'price_desc' | 'default'>('price_asc');
   const [hideAccessories, setHideAccessories] = useState(true);
+  const [hideSecondHand, setHideSecondHand] = useState(true);
   const [officialOnly, setOfficialOnly] = useState(false);
+  const [minPriceInput, setMinPriceInput] = useState('');
+  const [maxPriceInput, setMaxPriceInput] = useState('');
   const [showFilteredMap, setShowFilteredMap] = useState<Record<string, boolean>>({});
   const [expandedColMap, setExpandedColMap] = useState<Record<string, boolean>>({});
   const [selectedMap, setSelectedMap] = useState<Record<string, LiveSearchItem>>({});
@@ -155,6 +168,9 @@ export function LiveSearchView({
 
   useEffect(() => {
     setExpandedColMap({});
+    setShowFilteredMap({});
+    setMinPriceInput('');
+    setMaxPriceInput('');
   }, [keyword]);
 
   const [mergeMode, setMergeMode] = useState<'new' | 'existing'>('new');
@@ -255,25 +271,48 @@ export function LiveSearchView({
   };
 
   const applyItemFilters = (items: LiveSearchItem[]) => {
+    const rawMin = minPriceInput.trim() === '' ? null : Number(minPriceInput);
+    const rawMax = maxPriceInput.trim() === '' ? null : Number(maxPriceInput);
+    const minPrice = rawMin !== null && Number.isFinite(rawMin) && rawMin >= 0 ? rawMin : null;
+    const maxPrice = rawMax !== null && Number.isFinite(rawMax) && rawMax >= 0 ? rawMax : null;
+
     const visible: LiveSearchItem[] = [];
     const hidden: LiveSearchItem[] = [];
     for (const item of items) {
       if (officialOnly && !item.isOfficial && !item.tags.includes('百亿补贴')) {
         continue;
       }
+      if (minPrice !== null && item.price < minPrice) {
+        continue;
+      }
+      if (maxPrice !== null && item.price > maxPrice) {
+        continue;
+      }
       if (hideAccessories && item.isAccessory) {
+        hidden.push(item);
+      } else if (hideSecondHand && isSecondHandOrInstallmentItem(keyword, item)) {
         hidden.push(item);
       } else {
         visible.push(item);
       }
     }
-    if (sortOrder === 'price_asc') {
+    const effectiveSort =
+      viewMode === 'mixed_price' && sortOrder === 'default' ? 'price_asc' : sortOrder;
+    if (effectiveSort === 'price_asc') {
       visible.sort((a, b) => a.price - b.price);
-    } else if (sortOrder === 'price_desc') {
+    } else if (effectiveSort === 'price_desc') {
       visible.sort((a, b) => b.price - a.price);
     }
     return { visible, hidden };
   };
+
+  const globalMinPrice = useMemo(() => {
+    const allVisible = results.flatMap((r) => applyItemFilters(r.items).visible);
+    if (allVisible.length < 2) return null;
+    const validPrices = allVisible.map((i) => i.price).filter((p) => p > 0);
+    if (validPrices.length === 0) return null;
+    return Math.min(...validPrices);
+  }, [results, keyword, hideAccessories, hideSecondHand, officialOnly, minPriceInput, maxPriceInput]);
 
   const mixedItems = useMemo(() => {
     const all = results.flatMap((r) => applyItemFilters(r.items).visible);
@@ -289,7 +328,17 @@ export function LiveSearchView({
       return [...all].sort((a, b) => b.price - a.price);
     }
     return [...all].sort((a, b) => a.price - b.price);
-  }, [results, viewMode, sortOrder, hideAccessories, officialOnly]);
+  }, [
+    results,
+    keyword,
+    viewMode,
+    sortOrder,
+    hideAccessories,
+    hideSecondHand,
+    officialOnly,
+    minPriceInput,
+    maxPriceInput,
+  ]);
 
   const cacheAgeLabel = useMemo(() => {
     if (!cacheInfo?.fromCache) return null;
@@ -317,114 +366,170 @@ export function LiveSearchView({
   return (
     <div className="live-search-page">
       <div className="live-sticky-controls">
-        <div
-          className="live-toolbar"
-          style={{ padding: '10px 18px', justifyContent: 'space-between' }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-            <div className="segmented" role="group" aria-label="展示视图">
-              <button
-                type="button"
-                className={viewMode === 'columns' ? 'active' : ''}
-                onClick={() => setViewMode('columns')}
-              >
-                <Layers size={12} style={{ marginRight: 4 }} />
-                三平台并排对照
-              </button>
-              <button
-                type="button"
-                className={viewMode === 'mixed_price' ? 'active' : ''}
-                onClick={() => setViewMode('mixed_price')}
-              >
-                混合按低价排序
-              </button>
-              <button
-                type="button"
-                className={viewMode === 'mixed_unit' ? 'active' : ''}
-                onClick={() => setViewMode('mixed_unit')}
-              >
-                混合按换算单价排序
-              </button>
-            </div>
-
-            <div className="segmented" role="group" aria-label="价格排序">
-              <button
-                type="button"
-                className={sortOrder === 'price_asc' ? 'active' : ''}
-                onClick={() => setSortOrder('price_asc')}
-              >
-                价格从低到高
-              </button>
-              <button
-                type="button"
-                className={sortOrder === 'price_desc' ? 'active' : ''}
-                onClick={() => setSortOrder('price_desc')}
-              >
-                价格从高到低
-              </button>
-              <button
-                type="button"
-                className={sortOrder === 'default' ? 'active' : ''}
-                onClick={() => setSortOrder('default')}
-              >
-                平台原序
-              </button>
-            </div>
-
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-              <input
-                type="checkbox"
-                checked={hideAccessories}
-                onChange={(e) => setHideAccessories(e.target.checked)}
-              />
-              <Filter size={13} color="var(--ink-muted)" />
-              自动过滤保护壳/定金等配件杂项
-            </label>
-
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-              <input
-                type="checkbox"
-                checked={officialOnly}
-                onChange={(e) => setOfficialOnly(e.target.checked)}
-              />
-              仅看自营 / 旗舰店 / 百亿补贴
-            </label>
-          </div>
-
-          {(history.length > 0 || keyword) && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
-              {history.length > 0 && (
-                <>
-                  <span style={{ color: 'var(--ink-muted)' }}>最近搜过：</span>
-                  {history.slice(0, 5).map((h) => (
-                    <button
-                      key={h.id}
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ padding: '2px 8px', fontSize: 11.5 }}
-                      onClick={() => {
-                        setNewGroupName(h.keyword);
-                        onSearch(h.keyword);
-                      }}
-                    >
-                      {h.keyword}
-                    </button>
-                  ))}
-                </>
-              )}
-              {keyword && (
+        <div className="live-toolbar is-compact">
+          <div className="live-toolbar-row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div className="segmented" role="group" aria-label="展示视图">
                 <button
                   type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={searching}
-                  onClick={() => onSearch(keyword, true)}
+                  className={viewMode === 'columns' ? 'active' : ''}
+                  onClick={() => setViewMode('columns')}
                 >
-                  <RefreshCw size={12} />
-                  {searching ? '并发抓取中...' : cacheAgeLabel ? '刷新最新价' : '重新搜索'}
+                  <Layers size={12} style={{ marginRight: 4 }} />
+                  三平台并排
                 </button>
+                <button
+                  type="button"
+                  className={viewMode === 'mixed_price' ? 'active' : ''}
+                  onClick={() => {
+                    setViewMode('mixed_price');
+                    if (sortOrder === 'default') setSortOrder('price_asc');
+                  }}
+                >
+                  按低价混排
+                </button>
+                <button
+                  type="button"
+                  className={viewMode === 'mixed_unit' ? 'active' : ''}
+                  onClick={() => setViewMode('mixed_unit')}
+                >
+                  按单价混排
+                </button>
+              </div>
+
+              {viewMode === 'mixed_unit' ? (
+                <span className="toolbar-muted-hint">已按换算单价升序</span>
+              ) : (
+                <div className="segmented" role="group" aria-label="价格排序">
+                  <button
+                    type="button"
+                    className={sortOrder === 'price_asc' ? 'active' : ''}
+                    onClick={() => setSortOrder('price_asc')}
+                  >
+                    低→高
+                  </button>
+                  <button
+                    type="button"
+                    className={sortOrder === 'price_desc' ? 'active' : ''}
+                    onClick={() => setSortOrder('price_desc')}
+                  >
+                    高→低
+                  </button>
+                  {viewMode === 'columns' && (
+                    <button
+                      type="button"
+                      className={sortOrder === 'default' ? 'active' : ''}
+                      onClick={() => setSortOrder('default')}
+                    >
+                      平台原序
+                    </button>
+                  )}
+                </div>
               )}
             </div>
-          )}
+
+            {keyword && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={searching}
+                onClick={() => onSearch(keyword, true)}
+              >
+                <RefreshCw size={12} className={searching ? 'spin' : undefined} />
+                {searching ? '并发抓取中...' : cacheAgeLabel ? '刷新最新价' : '重新搜索'}
+              </button>
+            )}
+          </div>
+
+          <div className="live-toolbar-row is-filters">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`preset-chip ${hideAccessories ? 'active' : ''}`}
+                aria-pressed={hideAccessories}
+                onClick={() => setHideAccessories((v) => !v)}
+                title="自动折叠保护壳、贴膜、定金、补差价等低价杂项"
+              >
+                <Filter size={11} />
+                过滤配件
+              </button>
+              <button
+                type="button"
+                className={`preset-chip ${hideSecondHand ? 'active' : ''}`}
+                aria-pressed={hideSecondHand}
+                onClick={() => setHideSecondHand((v) => !v)}
+                title="自动折叠二手、准新、翻新、租机及零首付链接（主动搜二手时自动放行）"
+              >
+                排除二手/首付
+              </button>
+              <button
+                type="button"
+                className={`preset-chip ${officialOnly ? 'active' : ''}`}
+                aria-pressed={officialOnly}
+                onClick={() => setOfficialOnly((v) => !v)}
+              >
+                <ShieldCheck size={11} />
+                仅官方/百亿补贴
+              </button>
+
+              <div className="price-range-inline" title="按价格区间筛选（留空不限）">
+                <span style={{ color: 'var(--ink-muted)', fontSize: 11.5 }}>¥</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={minPriceInput}
+                  onChange={(e) => setMinPriceInput(e.target.value)}
+                  placeholder="最低"
+                  aria-label="筛选最低价"
+                />
+                <span style={{ color: 'var(--ink-muted)' }}>–</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={maxPriceInput}
+                  onChange={(e) => setMaxPriceInput(e.target.value)}
+                  placeholder="最高"
+                  aria-label="筛选最高价"
+                />
+                {(minPriceInput || maxPriceInput) && (
+                  <button
+                    type="button"
+                    className="btn-icon-xs"
+                    title="清空价格区间"
+                    aria-label="清空价格区间"
+                    onClick={() => {
+                      setMinPriceInput('');
+                      setMaxPriceInput('');
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {history.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', fontSize: 12 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>最近：</span>
+                {history.slice(0, 4).map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    className="btn btn-sm live-history-chip"
+                    title={h.keyword}
+                    onClick={() => {
+                      setNewGroupName(h.keyword);
+                      onSearch(h.keyword);
+                    }}
+                  >
+                    {h.keyword}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -523,7 +628,7 @@ export function LiveSearchView({
             <div style={{ textAlign: 'center' }}>
               <h2 style={{ margin: '0 0 6px', fontSize: 18 }}>一搜三平台，并排比低价</h2>
               <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)' }}>
-                复用日常 Edge 登录态实时检索京东、淘宝/天猫与拼多多首屏商品，自动折叠保护壳、定金等杂项，并支持换算单价排序与跨平台一键建组。
+                复用应用内置账号登录态实时检索京东、淘宝/天猫与拼多多首屏商品，自动折叠保护壳、定金等杂项，并支持换算单价排序与跨平台一键建组。
               </p>
             </div>
 
@@ -615,12 +720,18 @@ export function LiveSearchView({
               Boolean(col?.fromCooldown) ||
               Boolean(col?.cooldownUntil && col.cooldownUntil > nowTick);
 
+            const colMinPrice =
+              visible.length > 0
+                ? visible.reduce((min, it) => (it.price > 0 && it.price < min ? it.price : min), Infinity)
+                : Infinity;
+            const validColMin = Number.isFinite(colMinPrice) && colMinPrice > 0 ? colMinPrice : null;
+
             return (
               <div key={key} className="platform-col">
                 <div className="platform-col-head">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
                     <PlatformBadge platform={key} />
-                    <span style={{ fontWeight: 700 }}>{label}</span>
+                    <span className="platform-col-title">{label}</span>
                     {isColLoading ? (
                       <span
                         className="num"
@@ -628,25 +739,31 @@ export function LiveSearchView({
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: 4,
-                          fontSize: 12,
+                          fontSize: 11.5,
                           color: 'var(--accent-deal)',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         <Loader2 size={11} className="spin" />
                         采集中...
                       </span>
                     ) : (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <span className="num" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                          {visible.length} 条
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                        <span className="num" style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
+                          {visible.length}条
                         </span>
+                        {validColMin !== null && (
+                          <span className="platform-col-min num">
+                            低至 {formatYuan(validColMin)}
+                          </span>
+                        )}
                         {col?.fromForegroundSync ? (
-                          <span className="pill pill-deal" style={{ padding: '0 5px', fontSize: 10.5 }}>
+                          <span className="pill pill-deal" style={{ padding: '0 5px', fontSize: 10.5, whiteSpace: 'nowrap' }}>
                             前台同步
                           </span>
                         ) : (
                           col?.cached && (
-                            <span className="pill pill-neutral" style={{ padding: '0 5px', fontSize: 10.5 }}>
+                            <span className="pill pill-neutral" style={{ padding: '0 5px', fontSize: 10.5, whiteSpace: 'nowrap' }}>
                               缓存
                             </span>
                           )
@@ -654,28 +771,28 @@ export function LiveSearchView({
                       </span>
                     )}
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                     {keyword && (
                       <button
                         type="button"
-                        className="btn btn-sm"
-                        style={{ padding: '3px 8px', fontSize: 11.5 }}
+                        className="btn btn-sm btn-icon-compact"
                         disabled={isColLoading}
                         onClick={() => onRetryPlatform(key, isColCooling)}
                         title={`仅刷新${label}最新报价（不重复请求其他平台）`}
+                        aria-label={`刷新${label}`}
                       >
-                        <RefreshCw size={11} className={isColLoading ? 'spin' : undefined} />
-                        刷新
+                        <RefreshCw size={12} className={isColLoading ? 'spin' : undefined} />
                       </button>
                     )}
                     {col?.searchUrl && (
                       <button
                         type="button"
                         className="btn btn-sm"
-                        style={{ padding: '3px 8px', fontSize: 11.5 }}
+                        style={{ padding: '3px 7px', fontSize: 11.5, whiteSpace: 'nowrap' }}
                         onClick={() => void onOpenPlatformTab(col.searchUrl)}
+                        title={`去${label}搜索页查看`}
                       >
-                        去平台页
+                        原页
                         <ExternalLink size={11} />
                       </button>
                     )}
@@ -799,6 +916,9 @@ export function LiveSearchView({
                       const isAddingThis = quickAddingId === item.id;
                       const isAddedJustNow = Boolean(justAddedMap[item.id]);
                       const openTarget = resolveProductOpenUrl(item.platform, item.url, item.title);
+                      const isGlobalBest =
+                        globalMinPrice !== null && Math.abs(item.price - globalMinPrice) < 0.01;
+                      const showUnit = shouldShowUnitPrice(item);
                       return (
                         <div
                           key={item.id}
@@ -811,7 +931,7 @@ export function LiveSearchView({
                             aria-label={`选择 ${item.title}`}
                             style={{ marginTop: 4 }}
                           />
-                          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
                             <a
                               href={openTarget.href}
                               target="_blank"
@@ -834,16 +954,21 @@ export function LiveSearchView({
                               )}
                               <div className="search-card-body">
                                 <div className="search-card-title">{item.title}</div>
-                                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                   <span
                                     className="num"
                                     style={{ fontSize: 16, fontWeight: 700, color: 'var(--accent-deal)' }}
                                   >
                                     {formatYuan(item.price)}
                                   </span>
-                                  {item.unitPrice !== null && item.unitLabel && (
+                                  {isGlobalBest && (
+                                    <span className="pill pill-deal" style={{ padding: '0 5px', fontSize: 10.5 }}>
+                                      全场最低
+                                    </span>
+                                  )}
+                                  {showUnit && (
                                     <span className="num" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                                      约 {item.unitPrice.toFixed(2)} {item.unitLabel}
+                                      约 {item.unitPrice!.toFixed(2)} {item.unitLabel}
                                     </span>
                                   )}
                                 </div>
@@ -870,23 +995,25 @@ export function LiveSearchView({
                                     </span>
                                   ))}
                                   {item.salesText && <span>{item.salesText}</span>}
-                                  <span
-                                    style={{
-                                      marginLeft: 'auto',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: 2,
-                                      color: 'var(--accent-deal)',
-                                    }}
-                                  >
-                                    {openTarget.isPddSearchFallback ? '站内详情' : '详情'}
-                                    <ExternalLink size={11} />
-                                  </span>
                                 </div>
                               </div>
                             </a>
 
-                            <div className="search-quick-actions">
+                            <div className="search-card-footer">
+                              <a
+                                href={openTarget.href}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="search-card-detail-link"
+                                title={
+                                  openTarget.isPddSearchFallback
+                                    ? '拼多多限制外链直看价格，点击将在拼多多站内精准定位此商品'
+                                    : '点击打开商品详情页'
+                                }
+                              >
+                                {openTarget.isPddSearchFallback ? '站内详情' : '详情'}
+                                <ExternalLink size={11} />
+                              </a>
                               {watched ? (
                                 <button
                                   type="button"
@@ -949,7 +1076,7 @@ export function LiveSearchView({
                         setShowFilteredMap((prev) => ({ ...prev, [key]: !showHidden }))
                       }
                     >
-                      <span>已折叠 {hidden.length} 条疑似配件/低价杂项</span>
+                      <span>已折叠 {hidden.length} 条配件/二手等干扰项</span>
                       <span>{showHidden ? '收起' : '展开查看'}</span>
                     </button>
                     {showHidden && (
@@ -1015,6 +1142,9 @@ export function LiveSearchView({
                     const isAddingThis = quickAddingId === item.id;
                     const isAddedJustNow = Boolean(justAddedMap[item.id]);
                     const openTarget = resolveProductOpenUrl(item.platform, item.url, item.title);
+                    const isGlobalBest =
+                      globalMinPrice !== null && Math.abs(item.price - globalMinPrice) < 0.01;
+                    const showUnit = shouldShowUnitPrice(item);
                     return (
                       <tr key={item.id} className={isChecked ? 'ledger-row-best' : ''}>
                         <td>
@@ -1047,11 +1177,18 @@ export function LiveSearchView({
                           </a>
                         </td>
                         <td className="num" style={{ fontWeight: 700, fontSize: 15, color: 'var(--accent-deal)' }}>
-                          {formatYuan(item.price)}
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span>{formatYuan(item.price)}</span>
+                            {isGlobalBest && (
+                              <span className="pill pill-deal" style={{ padding: '0 5px', fontSize: 10.5 }}>
+                                全场最低
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="num">
-                          {item.unitPrice !== null && item.unitLabel
-                            ? `${item.unitPrice.toFixed(2)} ${item.unitLabel}`
+                          {showUnit
+                            ? `${item.unitPrice!.toFixed(2)} ${item.unitLabel}`
                             : '—'}
                         </td>
                         <td>
@@ -1154,6 +1291,15 @@ export function LiveSearchView({
             />
             入库后同步详情页精准价
           </label>
+
+          <button
+            type="button"
+            className="btn btn-sm sticky-merge-clear"
+            disabled={merging}
+            onClick={() => setSelectedMap({})}
+          >
+            清空
+          </button>
 
           <button
             type="button"

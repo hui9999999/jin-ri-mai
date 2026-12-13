@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Pencil, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Pencil, Trash2, X } from 'lucide-react';
 import { PLATFORM_LABELS, type Platform, type PriceHealthReport, type PriceSnapshot } from '@shared/types';
 import { PlatformBadge, formatYuan } from './PlatformBadge';
 
@@ -8,6 +8,7 @@ interface PriceHistoryChartProps {
   health: PriceHealthReport;
   targetPrice: number | null;
   activeModelLabel?: string | null;
+  onUpdateTargetPrice?: (nextVal: number | null) => Promise<void> | void;
   onUpdateSnapshot: (snapshotId: string, netPrice: number) => Promise<void>;
   onDeleteSnapshot: (snapshotId: string) => Promise<void>;
 }
@@ -25,6 +26,7 @@ export function PriceHistoryChart({
   health,
   targetPrice,
   activeModelLabel,
+  onUpdateTargetPrice,
   onUpdateSnapshot,
   onDeleteSnapshot,
 }: PriceHistoryChartProps) {
@@ -33,6 +35,38 @@ export function PriceHistoryChart({
   const [showAudit, setShowAudit] = useState(false);
   const [editingSnapId, setEditingSnapId] = useState<string | null>(null);
   const [snapPriceDraft, setSnapPriceDraft] = useState('');
+  const [editingTarget, setEditingTarget] = useState(false);
+  const [targetDraft, setTargetDraft] = useState('');
+  const [savingTarget, setSavingTarget] = useState(false);
+
+  useEffect(() => {
+    setEditingTarget(false);
+    setTargetDraft(targetPrice ? String(targetPrice) : '');
+  }, [targetPrice]);
+
+  const commitTargetEdit = async () => {
+    if (!onUpdateTargetPrice || savingTarget) {
+      setEditingTarget(false);
+      return;
+    }
+    const raw = targetDraft.trim();
+    const nextVal = raw === '' ? null : Number(raw);
+    if (nextVal !== null && (!Number.isFinite(nextVal) || nextVal <= 0)) {
+      setEditingTarget(false);
+      return;
+    }
+    if (nextVal === (targetPrice ?? null)) {
+      setEditingTarget(false);
+      return;
+    }
+    setSavingTarget(true);
+    try {
+      await onUpdateTargetPrice(nextVal);
+      setEditingTarget(false);
+    } finally {
+      setSavingTarget(false);
+    }
+  };
 
   const chartData = useMemo(() => {
     const now = Date.now();
@@ -193,22 +227,96 @@ export function PriceHistoryChart({
 
         <div className="metric-inline">
           <span className="metric-inline-label">目标价</span>
-          <strong
-            className="num"
-            style={{
-              color: health.targetReached ? 'var(--accent-deal)' : 'var(--ink-primary)',
-            }}
-          >
-            {targetPrice
-              ? health.targetReached
-                ? `已低 ${formatYuan(Math.abs(health.gapToTarget ?? 0))}`
-                : `差 ${formatYuan(health.gapToTarget)}`
-              : '未设'}
-          </strong>
-          {targetPrice && (
-            <span className="metric-inline-sub num">
-              ({formatYuan(targetPrice)})
-            </span>
+          {editingTarget ? (
+            <div className="kpi-target-editor">
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                autoFocus
+                value={targetDraft}
+                placeholder="留空清除"
+                disabled={savingTarget}
+                aria-label="设置心理目标价"
+                onChange={(e) => setTargetDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void commitTargetEdit();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditingTarget(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn-icon-xs"
+                title="保存目标价"
+                disabled={savingTarget}
+                onClick={() => void commitTargetEdit()}
+              >
+                <Check size={12} color="var(--accent-deal)" />
+              </button>
+              <button
+                type="button"
+                className="btn-icon-xs"
+                title="取消"
+                disabled={savingTarget}
+                onClick={() => setEditingTarget(false)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ) : onUpdateTargetPrice ? (
+            <button
+              type="button"
+              className="kpi-target-btn"
+              onClick={() => {
+                setTargetDraft(targetPrice ? String(targetPrice) : '');
+                setEditingTarget(true);
+              }}
+              title="点击直接设置或修改心理目标价"
+            >
+              <strong
+                className="num"
+                style={{
+                  color: health.targetReached ? 'var(--accent-deal)' : 'var(--ink-primary)',
+                }}
+              >
+                {targetPrice
+                  ? health.targetReached
+                    ? `已低 ${formatYuan(Math.abs(health.gapToTarget ?? 0))}`
+                    : `差 ${formatYuan(health.gapToTarget)}`
+                  : '未设'}
+              </strong>
+              {targetPrice && (
+                <span className="metric-inline-sub num">
+                  ({formatYuan(targetPrice)})
+                </span>
+              )}
+              <Pencil size={11} className="kpi-target-edit-icon" />
+            </button>
+          ) : (
+            <>
+              <strong
+                className="num"
+                style={{
+                  color: health.targetReached ? 'var(--accent-deal)' : 'var(--ink-primary)',
+                }}
+              >
+                {targetPrice
+                  ? health.targetReached
+                    ? `已低 ${formatYuan(Math.abs(health.gapToTarget ?? 0))}`
+                    : `差 ${formatYuan(health.gapToTarget)}`
+                  : '未设'}
+              </strong>
+              {targetPrice && (
+                <span className="metric-inline-sub num">
+                  ({formatYuan(targetPrice)})
+                </span>
+              )}
+            </>
           )}
         </div>
 

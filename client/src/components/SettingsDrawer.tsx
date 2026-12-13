@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Send,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Truck,
   Upload,
@@ -45,6 +46,7 @@ interface SettingsDrawerProps {
   mode?: 'drawer' | 'page';
   onClose?: () => void;
   onDemoChanged: () => Promise<void>;
+  onOpenOnboarding?: () => void;
 }
 
 export function SettingsDrawer({
@@ -52,6 +54,7 @@ export function SettingsDrawer({
   mode = 'drawer',
   onClose,
   onDemoChanged,
+  onOpenOnboarding,
 }: SettingsDrawerProps) {
   const desktop = isDesktopApp();
   const [activeTab, setActiveTab] = useState<SettingsTab>(desktop ? 'general' : 'ai');
@@ -264,7 +267,8 @@ export function SettingsDrawer({
             display: 'flex',
             flexDirection: 'column',
             flex: 1,
-            overflow: isPage ? 'visible' : 'hidden',
+            minHeight: 0,
+            overflow: 'hidden',
           }}
         >
           <div className={`settings-layout ${isPage ? '' : 'is-drawer'}`}>
@@ -536,6 +540,16 @@ export function SettingsDrawer({
                         >
                           {checkingUpdate ? '检查中...' : '检查更新'}
                         </button>
+                        {onOpenOnboarding && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={onOpenOnboarding}
+                          >
+                            <Sparkles size={13} />
+                            重新打开新手引导
+                          </button>
+                        )}
                         <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                           当前版本 v{APP_VERSION}
                         </span>

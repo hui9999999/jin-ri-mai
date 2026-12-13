@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterAndEnrichSearchItems } from '../shared/searchFilter.js';
+import {
+  filterAndEnrichSearchItems,
+  isSecondHandOrInstallmentItem,
+} from '../shared/searchFilter.js';
 
 test('filterAndEnrichSearchItems filters accessories and outlier low prices when searching main product', () => {
   const items = filterAndEnrichSearchItems('AirPods Pro 2', [
@@ -71,4 +74,59 @@ test('filterAndEnrichSearchItems keeps accessories when user explicitly searches
     },
   ]);
   assert.equal(items[0].isAccessory, false);
+});
+
+test('isSecondHandOrInstallmentItem flags used/installment items without false-positives on 24期免息', () => {
+  assert.equal(
+    isSecondHandOrInstallmentItem('iPhone 16 Pro', {
+      title: 'Apple【免息零首付】iPhone 16 Pro 256G',
+      tags: [],
+    }),
+    true
+  );
+  assert.equal(
+    isSecondHandOrInstallmentItem('iPhone 16 Pro', {
+      title: '国行正品 二手手机 苹果16 Pro 99新',
+      tags: [],
+    }),
+    true
+  );
+  assert.equal(
+    isSecondHandOrInstallmentItem('iPhone 16 Pro', {
+      title: '【准新机】iPhone 16 Pro 官方质保',
+      tags: [],
+    }),
+    true
+  );
+  assert.equal(
+    isSecondHandOrInstallmentItem('iPhone 16 Pro', {
+      title: '信用免押 租机 iPhone 16 Pro 月租低至',
+      tags: [],
+    }),
+    true
+  );
+  assert.equal(
+    isSecondHandOrInstallmentItem('iPhone 16 Pro', {
+      title: '24期免息顺丰速发 iPhone 16 Pro 官网全新正品',
+      tags: ['官方正品'],
+    }),
+    false
+  );
+});
+
+test('isSecondHandOrInstallmentItem respects user intent when searching used/refurbished items', () => {
+  assert.equal(
+    isSecondHandOrInstallmentItem('二手 iPhone 16 Pro', {
+      title: '二手手机 苹果16 Pro 99新',
+      tags: [],
+    }),
+    false
+  );
+  assert.equal(
+    isSecondHandOrInstallmentItem('官翻 MacBook', {
+      title: 'Apple 官翻 MacBook Pro 14',
+      tags: [],
+    }),
+    false
+  );
 });

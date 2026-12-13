@@ -122,17 +122,48 @@ function hasMeaningfulUnit(offer: EnrichedOffer): boolean {
   return false;
 }
 
+function getSelectedSkuEntries(
+  offer: EnrichedOffer
+): Array<{ groupName: string; value: string }> {
+  const entries: Array<{ groupName: string; value: string }> = [];
+  for (const group of offer.skuGroups ?? []) {
+    const picked =
+      group.options.find((o) => o.selected) ??
+      (group.options.length === 1 && group.options[0].inStock !== false
+        ? group.options[0]
+        : undefined);
+    if (picked?.value?.trim()) {
+      entries.push({
+        groupName: (group.name || '').trim(),
+        value: picked.value.trim(),
+      });
+    }
+  }
+  return entries;
+}
+
 export function detectCompareDomain(
   groupName: string,
   category: string | undefined,
   offers: EnrichedOffer[]
 ): ComparisonDomain {
-  const combined = `${groupName} ${category ?? ''} ${offers.map((o) => `${o.title} ${o.skuLabel}`).join(' ')}`;
+  const combined = `${groupName} ${category ?? ''} ${offers
+    .map((o) => {
+      const skuText = getSelectedSkuEntries(o)
+        .map((e) => e.value)
+        .join(' ');
+      return `${o.title} ${o.skuLabel} ${skuText}`;
+    })
+    .join(' ')}`;
 
   if (/充电宝|移动电源|能量棒|power\s*bank|\d{4,5}\s*mah/i.test(combined)) {
     return 'powerbank';
   }
-  if (/笔记本|轻薄本|游戏本|macbook|thinkbook|小新|拯救者|matebook|magicbook|华硕a豆|灵耀/i.test(combined)) {
+  if (
+    /笔记本|轻薄本|游戏本|机械革命|无界|macbook|thinkbook|thinkpad|小新|拯救者|matebook|magicbook|redmibook|华硕a豆|灵耀|rog|天选|暗影精灵/i.test(
+      combined
+    )
+  ) {
     return 'laptop';
   }
   if (/人体工学椅|电脑椅|办公椅|电竞椅|转椅|撑腰|沃克/i.test(combined)) {
@@ -198,8 +229,8 @@ const POWERBANK_FEATURES: Array<[RegExp, string]> = [
 
 const LAPTOP_FEATURES: Array<[RegExp, string]> = [
   [/oled/i, 'OLED'],
-  [/2\.8k|2\.5k|3k/i, '高分屏'],
-  [/120hz|144hz|165hz/i, '高刷'],
+  [/2\.8k|2\.5k|3k|2560\s*[x×*]\s*1600|2880\s*[x×*]\s*1800/i, '高分屏'],
+  [/120hz|144hz|165hz|240hz/i, '高刷'],
   [/国补|国家补贴/, '国补'],
   [/轻薄/, '轻薄'],
   [/独显|rtx/i, '独显'],
@@ -242,23 +273,60 @@ function extractPowerbankSpecs(combinedText: string, netPrice: number) {
   return { capacityMah, pricePer10kMah, wattage, features };
 }
 
-function extractLaptopSpecs(combinedText: string) {
-  const comboMatch = combinedText.match(/(\d{2})\s*g(?:b)?(?:\s*[+/]\s*|\s+)(?:(\d+)\s*t(?:b)?|(256|512)\s*g(?:b)?)/i);
-  let ramGb: number | null = comboMatch ? Number(comboMatch[1]) : null;
+function extractLaptopSpecs(
+  combinedText: string,
+  selectedEntries: Array<{ groupName: string; value: string }> = []
+) {
+  let ramGb: number | null = null;
   let storageGb: number | null = null;
+
+  // 1. 优先从结构化 skuGroups 选中维度读取（解决天猫「硬盘容量 / 内存容量」拆分写法）
+  for (const entry of selectedEntries) {
+    const gName = entry.groupName;
+    const val = entry.value;
+    if (ramGb === null && /内存|运行内存|ram/i.test(gName)) {
+      const m = val.match(/\b(8|12|16|24|32|36|48|64|96|128)\s*g(?:b)?\b/i);
+      if (m) ramGb = Number(m[1]);
+    }
+    if (storageGb === null && /硬盘|存储|固态|ssd|容量/i.test(gName) && !/内存/i.test(gName)) {
+      const tb = val.match(/(\d+)\s*t(?:b)?/i);
+      const gb = val.match(/\b(128|256|512|1024|2048)\s*g(?:b)?/i);
+      if (tb) storageGb = Number(tb[1]) * 1024;
+      else if (gb) storageGb = Number(gb[1]);
+    }
+  }
+
+  // 2. 匹配「内存+硬盘」连写形式（如 16G+512G、32G+1T）
+  const comboMatch = combinedText.match(
+    /(\d{2})\s*g(?:b)?(?:\s*[+/]\s*|\s+)(?:(\d+)\s*t(?:b)?|(256|512)\s*g(?:b)?)/i
+  );
   if (comboMatch) {
-    if (comboMatch[2]) storageGb = Number(comboMatch[2]) * 1024;
-    else if (comboMatch[3]) storageGb = Number(comboMatch[3]);
-  } else {
-    const ramOnly = combinedText.match(/(\d{2})g内存/i);
-    if (ramOnly) ramGb = Number(ramOnly[1]);
-    const tbMatch = combinedText.match(/(?:[+/]\s*|\s)(\d+)\s*t(?:b)?\b/i);
-    const gbMatch = combinedText.match(/(?:[+/]\s*|\s)(256|512)\s*g(?:b)?\b/i);
+    if (ramGb === null) ramGb = Number(comboMatch[1]);
+    if (storageGb === null) {
+      if (comboMatch[2]) storageGb = Number(comboMatch[2]) * 1024;
+      else if (comboMatch[3]) storageGb = Number(comboMatch[3]);
+    }
+  }
+
+  // 3. 兜底匹配拆分写法（如 `512GB 固态硬盘 · 24GB`、`内存容量: 24GB`、`24G内存`）
+  if (ramGb === null) {
+    const ramExplicit =
+      combinedText.match(/内存(?:容量)?[：:\s]*?(8|12|16|24|32|36|48|64|96|128)\s*g(?:b)?/i) ||
+      combinedText.match(/\b(8|12|16|24|32|36|48|64)\s*g(?:b)?(?:\s*内存|\s*lpddr)/i) ||
+      combinedText.match(/(?:^|[\s·+/：:])(8|12|16|24|32|36|48|64)\s*g(?:b)?(?=$|[\s·+/，。、])/i);
+    if (ramExplicit) ramGb = Number(ramExplicit[1]);
+  }
+  if (storageGb === null) {
+    const tbMatch = combinedText.match(/(?:^|[\s·+/：:])([1248])\s*t(?:b)?(?=$|[\s·+/，。、固硬s])/i);
+    const gbMatch = combinedText.match(
+      /(?:^|[\s·+/：:])(256|512|1024|2048)\s*g(?:b)?(?=$|[\s·+/，。、固硬s])/i
+    );
     if (tbMatch) storageGb = Number(tbMatch[1]) * 1024;
     else if (gbMatch) storageGb = Number(gbMatch[1]);
   }
+
   const cpuMatch = combinedText.match(
-    /(?:锐龙\s*(?:AI\s*)?\d[^\s+/]{0,10}|酷睿\s*Ultra\s*\d[^\s+/]{0,8}|i[579]-\d{4,5}[A-Z]{0,2}|M[1-5](?:\s*(?:Pro|Max))?)/i
+    /(?:锐龙\s*(?:AI\s*)?\d[^\s+/·，。]{0,12}|AI\s*[579]\s*(?:HX|HS|H|U)?\s*\d{3,4}[A-Z]{0,2}|R[579]\s*(?:HX|HS|H|U)?\s*\d{3,4}[A-Z]{0,2}|酷睿\s*Ultra\s*\d[^\s+/·，。]{0,10}|Ultra\s*[579]\s*\d{3}[A-Z]{0,2}|i[579]-\d{4,5}[A-Z]{0,2}|M[1-5](?:\s*(?:Pro|Max))?)/i
   );
   const cpu = cpuMatch ? cpuMatch[0].replace(/\s+/g, ' ').trim() : null;
   const features = collectFeatureTags(combinedText, LAPTOP_FEATURES);
@@ -428,11 +496,22 @@ export function buildOfferComparison(input: OfferComparisonInput): OfferComparis
   const domain = detectCompareDomain(input.groupName, input.category, offers);
 
   const metas: ParsedOfferMeta[] = offers.map((offer) => {
-    const combinedText = `${offer.title || ''} ${offer.skuLabel || ''} ${offer.shopName || ''}`;
+    const selectedEntries = getSelectedSkuEntries(offer);
+    const selectedText = selectedEntries
+      .map((e) => (e.groupName ? `${e.groupName}:${e.value}` : e.value))
+      .join(' · ');
+    const combinedText = `${offer.title || ''} ${offer.skuLabel || ''} ${selectedText} ${offer.shopName || ''}`;
     const condition = extractCondition(combinedText);
     const channelTrust = extractChannelTrust(offer, combinedText);
-    const modelLabel =
-      (offer.skuLabel || '').trim() || extractModelVariantFromText(offer.title) || '标准版';
+    const rawSkuLabel = (offer.skuLabel || '').trim();
+    const meaningfulSkuValues = selectedEntries
+      .map((e) => e.value)
+      .filter((v) => !/^(?:官方标配|标配)$/.test(v));
+    let modelLabel =
+      rawSkuLabel ||
+      extractModelVariantFromText(offer.title) ||
+      meaningfulSkuValues.join(' · ').slice(0, 48) ||
+      '标准版';
 
     let capacityMah: number | null = null;
     let pricePer10kMah: number | null = null;
@@ -449,11 +528,21 @@ export function buildOfferComparison(input: OfferComparisonInput): OfferComparis
       wattage = pb.wattage;
       features = pb.features;
     } else if (domain === 'laptop') {
-      const lp = extractLaptopSpecs(combinedText);
+      const lp = extractLaptopSpecs(combinedText, selectedEntries);
       ramGb = lp.ramGb;
       storageGb = lp.storageGb;
       cpu = lp.cpu;
       features = lp.features;
+      if (!/\d{2}\s*g/i.test(rawSkuLabel) && (ramGb !== null || storageGb !== null || cpu !== null)) {
+        const memCombo = [
+          ramGb !== null ? `${ramGb}G` : '',
+          storageGb !== null ? formatStorageDisplay(storageGb) : '',
+        ]
+          .filter(Boolean)
+          .join('+');
+        const synth = [memCombo, cpu].filter(Boolean).join(' · ');
+        if (synth) modelLabel = synth;
+      }
     } else if (domain === 'chair') {
       features = collectFeatureTags(combinedText, CHAIR_FEATURES);
     } else if (domain === 'appliance') {

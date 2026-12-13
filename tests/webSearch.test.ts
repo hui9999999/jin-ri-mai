@@ -38,6 +38,14 @@ test('extractGuideQueryHint keeps brand + category phrases intact instead of col
   const hint2 = extractGuideQueryHint('预算400以内的追觅吹风机哪款好');
   assert.ok(hint2.query.includes('追觅'));
   assert.equal(hint2.budget, '400元');
+
+  const hint3 = extractGuideQueryHint('预算 5000 左右想买轻薄本，不知道买哪款、16G 还是 32G?');
+  assert.equal(hint3.query, '轻薄本');
+  assert.equal(hint3.budget, '5000元');
+
+  const hint4 = extractGuideQueryHint('学生党平板推荐：预算2500-3500，记笔记+追剧');
+  assert.equal(hint4.query, '平板电脑');
+  assert.equal(hint4.budget, '2500-3500元');
 });
 
 test('parseBingWebHtml extracts title, decoded target URL, snippet, and siteName', () => {

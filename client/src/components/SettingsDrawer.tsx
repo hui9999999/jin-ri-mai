@@ -9,6 +9,7 @@ import {
   LocateFixed,
   LogIn,
   LogOut,
+  MapPin,
   RefreshCw,
   RotateCcw,
   Send,
@@ -37,7 +38,7 @@ import {
 } from '../desktopBridge';
 import { APP_VERSION } from '@shared/appMeta';
 
-type SettingsTab = 'general' | 'ai' | 'alerts' | 'logistics' | 'data';
+type SettingsTab = 'general' | 'ai' | 'location' | 'alerts' | 'logistics' | 'data';
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -228,6 +229,7 @@ export function SettingsDrawer({
   }> = [
     { key: 'general', label: desktop ? '账号与桌面' : '通用与更新', icon: ShieldCheck },
     { key: 'ai', label: 'AI 与联网', icon: Bot },
+    { key: 'location', label: '城市与天气', icon: MapPin },
     { key: 'alerts', label: '提醒与推送', icon: Bell },
     { key: 'logistics', label: '物流监控', icon: Truck },
     { key: 'data', label: '数据与备份', icon: Database },
@@ -267,26 +269,28 @@ export function SettingsDrawer({
         >
           <div className={`settings-layout ${isPage ? '' : 'is-drawer'}`}>
             <nav className="settings-subnav" role="tablist" aria-label="系统设置分类">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    className={`settings-subnav-item ${active ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setStatusMsg('');
-                      setActiveTab(item.key);
-                    }}
-                  >
-                    <Icon size={15} />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+              <div className="settings-subnav-sticky">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={`settings-subnav-item ${active ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setStatusMsg('');
+                        setActiveTab(item.key);
+                      }}
+                    >
+                      <Icon size={15} />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </nav>
 
             <div className="settings-content-col">
@@ -759,10 +763,11 @@ export function SettingsDrawer({
                 </div>
               </div>
             </div>
+                  </>
+                )}
 
-            <hr style={{ border: 'none', borderTop: '1px solid var(--border)', width: '100%' }} />
-
-            <div>
+                {activeTab === 'location' && (
+                  <div>
               <h4 style={{ margin: '0 0 6px', fontSize: 13.5 }}>常驻城市与天气感知（AI 选购与国补联动）</h4>
               <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-secondary)' }}>
                 供 AI 选购助手在服饰/寝具/季节家电、各省市国补与时效判断时按需参考（免 Key 免费天气源，非相关品类不强行提及）。
@@ -827,7 +832,6 @@ export function SettingsDrawer({
                 </div>
               </div>
             </div>
-                  </>
                 )}
 
                 {activeTab === 'alerts' && (

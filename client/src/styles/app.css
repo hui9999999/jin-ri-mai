@@ -1970,6 +1970,13 @@ a {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  scroll-margin-top: 12px;
+}
+
+.ai-turn-spacer {
+  min-height: 62vh;
+  flex-shrink: 0;
+  pointer-events: none;
 }
 
 .ai-user-bubble {
@@ -2889,7 +2896,7 @@ a {
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .page-card-shell .modal-body {
@@ -2913,6 +2920,11 @@ a {
   padding: 14px 10px;
   border-right: 1px solid var(--border);
   background: var(--bg-subtle);
+}
+
+.settings-subnav-sticky {
+  position: sticky;
+  top: 14px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2920,11 +2932,15 @@ a {
 
 .settings-layout.is-drawer .settings-subnav {
   width: 100%;
-  flex-direction: row;
-  flex-wrap: wrap;
   border-right: none;
   border-bottom: 1px solid var(--border);
   padding: 10px 14px;
+}
+
+.settings-layout.is-drawer .settings-subnav-sticky {
+  position: static;
+  flex-direction: row;
+  flex-wrap: wrap;
 }
 
 .settings-subnav-item {
@@ -2976,11 +2992,15 @@ a {
 
   .settings-subnav {
     width: 100%;
-    flex-direction: row;
-    flex-wrap: wrap;
     border-right: none;
     border-bottom: 1px solid var(--border);
     padding: 10px 14px;
+  }
+
+  .settings-subnav-sticky {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
   }
 }
 

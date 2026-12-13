@@ -41,7 +41,7 @@ export async function searchSmzdmDeals(keyword: string, limit = 16): Promise<Sea
       return {
         ok: false,
         items: [],
-        error: `什么值得买返回状态码 ${res.status}，可能触发临时限流，建议直接使用「浏览器一键采集」或粘贴链接录入。`,
+        error: `什么值得买返回状态码 ${res.status}，可能触发临时限流，建议直接使用「三平台搜同款」或粘贴链接录入。`,
       };
     }
 
@@ -91,7 +91,7 @@ export async function searchSmzdmDeals(keyword: string, limit = 16): Promise<Sea
       return {
         ok: true,
         items: [],
-        error: '未解析到公开好价列表（可能触发验证页或无匹配结果），可通过「浏览器一键采集」直接抓取商品页。',
+        error: '未解析到公开好价列表（可能触发验证页或无匹配结果），可通过「三平台搜同款」直接抓取商品页。',
       };
     }
 
@@ -101,7 +101,7 @@ export async function searchSmzdmDeals(keyword: string, limit = 16): Promise<Sea
     return {
       ok: false,
       items: [],
-      error: `实时联网检索受限（${msg}），可使用手动粘贴链接或「浏览器一键采集」录入实时价格。`,
+      error: `实时联网检索受限（${msg}），可使用手动粘贴链接或「三平台搜同款」录入实时价格。`,
     };
   } finally {
     clearTimeout(timer);

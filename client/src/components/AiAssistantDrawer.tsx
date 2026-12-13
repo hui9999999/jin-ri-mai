@@ -522,6 +522,8 @@ export function AiAssistantDrawer({
 
   const scrollBoxRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const latestUserMsgRef = useRef<HTMLDivElement | null>(null);
+  const [pendingAnchorScroll, setPendingAnchorScroll] = useState(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const weatherWrapRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -675,6 +677,7 @@ export function AiAssistantDrawer({
           }
           const msgRes = await api.listAiSessionMessages(preferred.id);
           if (cancelled) return;
+          stickToBottomRef.current = true;
           setMessages(msgRes.messages);
         } else {
           setActiveSessionId(null);
@@ -700,12 +703,26 @@ export function AiAssistantDrawer({
     return () => clearInterval(timer);
   }, [sending]);
 
-  const hasStreamThinking = Boolean(streamDraft?.thinking);
   useEffect(() => {
     if (open && stickToBottomRef.current) {
       bottomRef.current?.scrollIntoView({ behavior: sending ? 'auto' : 'smooth' });
     }
-  }, [messages, streamDraft?.content, hasStreamThinking, streamDraft?.steps.length, open, sending]);
+  }, [messages, streamDraft?.content, open, sending]);
+
+  useEffect(() => {
+    if (pendingAnchorScroll <= 0 || !open) return;
+    const id = requestAnimationFrame(() => {
+      latestUserMsgRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [pendingAnchorScroll, open]);
+
+  useEffect(() => {
+    if (!open || stickToBottomRef.current) return;
+    const el = scrollBoxRef.current;
+    if (!el) return;
+    setShowScrollBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 80);
+  }, [messages.length, streamDraft?.content, streamDraft?.steps.length, open]);
 
   useEffect(() => {
     if (!open && abortRef.current) {
@@ -784,6 +801,7 @@ export function AiAssistantDrawer({
     setNotePickerMsgId(null);
     const res = await api.listAiSessionMessages(sess.id);
     if (switchSeqRef.current !== seq) return;
+    stickToBottomRef.current = true;
     setMessages(res.messages);
   };
 
@@ -917,6 +935,7 @@ export function AiAssistantDrawer({
           createdAt: new Date().toISOString(),
         },
       ]);
+      stickToBottomRef.current = false;
       userToggledStreamThinkingRef.current = false;
       setStreamThinkingExpanded(true);
       setStreamDraft({
@@ -926,6 +945,7 @@ export function AiAssistantDrawer({
         startedAt,
         elapsedMs: 0,
       });
+      setPendingAnchorScroll((n) => n + 1);
 
       await api.streamBuyingGuide(
         clean,
@@ -1428,7 +1448,15 @@ export function AiAssistantDrawer({
             </div>
           ) : (
             <>
-              {messages.map((m, idx) => {
+              {(() => {
+                let lastUserMsgIndex = -1;
+                for (let i = messages.length - 1; i >= 0; i -= 1) {
+                  if (messages[i]?.role === 'user') {
+                    lastUserMsgIndex = i;
+                    break;
+                  }
+                }
+                return messages.map((m, idx) => {
                 const prevUserMsg =
                   idx > 0 && messages[idx - 1]?.role === 'user' ? messages[idx - 1] : null;
                 const noteTarget =
@@ -1454,7 +1482,11 @@ export function AiAssistantDrawer({
                 );
 
                 return (
-                <div key={m.id} className="ai-msg-block">
+                <div
+                  key={m.id}
+                  ref={idx === lastUserMsgIndex ? latestUserMsgRef : undefined}
+                  className="ai-msg-block"
+                >
                   {m.role === 'user' ? (
                     <div className="ai-user-bubble">
                       {m.imageUrl && (
@@ -1792,7 +1824,8 @@ export function AiAssistantDrawer({
                   )}
                 </div>
                 );
-              })}
+                });
+              })()}
 
               {streamDraft && (
                 <div className="ai-assistant-turn">
@@ -1830,6 +1863,7 @@ export function AiAssistantDrawer({
               <ArrowDown size={15} />
             </button>
           )}
+          {streamDraft && <div className="ai-turn-spacer" aria-hidden="true" />}
           <div ref={bottomRef} />
         </div>
 

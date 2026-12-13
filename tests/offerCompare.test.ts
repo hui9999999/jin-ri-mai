@@ -200,3 +200,96 @@ test('laptop comparison detects laptop domain and extracts RAM, storage, and CPU
   assert.ok(cpuRow);
   assert.match(cpuRow.cells[0].text, /锐龙/);
 });
+
+test('laptop comparison reads selected skuGroups dimensions and split storage/RAM labels', () => {
+  const offers = enrich([
+    makeOffer({
+      id: 'off_jd',
+      platform: 'jd',
+      shopName: '京东自营',
+      title: '机械革命无界 14X 16G+1T 80W AI9 H 365 国家补贴 轻薄本',
+      skuLabel: '16G+1T · 80W · AI9 H 365',
+      listPrice: 5099.15,
+      isOfficial: true,
+    }),
+    makeOffer({
+      id: 'off_tm',
+      platform: 'tmall',
+      shopName: '品牌旗舰机械革命',
+      title: '机械革命无界14S 国家补贴轻薄笔记本电脑',
+      skuLabel: '锐龙R7',
+      skuGroups: [
+        {
+          name: '硬盘容量',
+          options: [
+            { value: '512GB 固态硬盘', selected: true },
+            { value: '1TB 固态硬盘', selected: false },
+          ],
+        },
+        {
+          name: '内存容量',
+          options: [
+            { value: '24GB', selected: true },
+            { value: '16GB', selected: false },
+          ],
+        },
+        {
+          name: '颜色分类',
+          options: [
+            {
+              value: '无界14S 银色+R7 H 255+集成显卡+1920x1200像素+60Hz+14英寸',
+              selected: true,
+            },
+          ],
+        },
+      ],
+      listPrice: 5399,
+      isOfficial: true,
+    }),
+  ]);
+
+  const res = buildOfferComparison({
+    groupName: '机械革命无界 14X',
+    category: '数码家电',
+    offers,
+  });
+
+  assert.ok(res);
+  assert.equal(res.domain, 'laptop');
+
+  const memRow = res.specRows.find((r) => r.key === 'memory');
+  assert.ok(memRow);
+  assert.equal(memRow.cells[0].text, '16GB + 1TB');
+  assert.equal(memRow.cells[1].text, '24GB + 512GB');
+
+  const cpuRow = res.specRows.find((r) => r.key === 'cpu');
+  assert.ok(cpuRow);
+  assert.equal(cpuRow.cells[0].text, 'AI9 H 365');
+  assert.equal(cpuRow.cells[1].text, 'R7 H 255');
+
+  const modelRow = res.specRows.find((r) => r.key === 'model');
+  assert.ok(modelRow);
+  assert.equal(modelRow.cells[1].text, '24G+512GB · R7 H 255');
+
+  // Split SKU string without skuGroups also parses RAM + SSD
+  const splitOnly = buildOfferComparison({
+    groupName: '无界14',
+    offers: enrich([
+      makeOffer({
+        id: 'off_a',
+        title: '无界14 轻薄本',
+        skuLabel: '16G+1T',
+        listPrice: 4000,
+      }),
+      makeOffer({
+        id: 'off_b',
+        title: '无界14 轻薄本',
+        skuLabel: '无界14S · 512GB 固态硬盘 · 24GB · 官方标配',
+        listPrice: 4200,
+      }),
+    ]),
+  });
+  assert.ok(splitOnly);
+  const splitMem = splitOnly.specRows.find((r) => r.key === 'memory');
+  assert.equal(splitMem?.cells[1].text, '24GB + 512GB');
+});

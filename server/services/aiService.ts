@@ -25,7 +25,7 @@ import {
   type WebSearchSource,
 } from '../../shared/types.js';
 import { searchSmzdmDeals } from '../adapters/smzdm.js';
-import { buildFreshnessWebQueries, searchLiveWebMulti } from '../adapters/webSearch.js';
+import { buildFreshnessWebQueries, searchLiveWeb, searchLiveWebMulti } from '../adapters/webSearch.js';
 import { fetchWeatherByCity, formatWeatherPromptContext } from './weatherService.js';
 import { assertSafeExternalUrl, safeFetch } from '../security.js';
 
@@ -699,8 +699,13 @@ export function extractGuideQueryHint(
   contextGroupName?: string
 ): { query: string; budget: string | null } {
   const combined = `${question} ${contextGroupName ?? ''}`.trim();
+  const budgetRangeMatch = combined.match(/(\d{2,5})\s*[-~到至]\s*(\d{2,5})\s*(?:元|块|左右|以内|内|以下)?/);
   const budgetMatch = combined.match(/(\d{2,5})\s*(?:元|块|左右|以内|内|以下)/);
-  const budget = budgetMatch ? `${budgetMatch[1]}元` : null;
+  const budget = budgetRangeMatch
+    ? `${budgetRangeMatch[1]}-${budgetRangeMatch[2]}元`
+    : budgetMatch
+      ? `${budgetMatch[1]}元`
+      : null;
 
   const productPatterns = [
     /(华硕\s*a豆[^\s，。！？,?!]{0,12}|联想小新[^\s，。！？,?!]{0,12}|拯救者[^\s，。！？,?!]{0,12}|ThinkBook[^\s，。！？,?!]{0,12}|MacBook[^\s，。！？,?!]{0,12})/i,
@@ -724,19 +729,29 @@ export function extractGuideQueryHint(
     }
   }
 
-  const brandCatMatch = question
-    .replace(/(?:最新的|新款|热门|高性价比|请问|帮我推荐|推荐一下|想买|买什么|哪款)/g, ' ')
-    .match(
-      /([\u4e00-\u9fa5A-Za-z0-9]{1,8}\s*(?:手机|笔记本|轻薄本|游戏本|吹风机|耳机|充电宝|平板|手表|显示器|空气净化器))/
+  const cleanedForCat = question
+    .replace(/\d{2,5}\s*(?:[-~到至]\s*\d{2,5})?\s*(?:元|块|k|K)?\s*(?:左右|上下|以内|内|以下|以上|预算)?/g, ' ')
+    .replace(
+      /(?:预算|大概|大约|左右|上下|以内|以下|以上|学生党|办公|日常|家用|一台|一款|一个|求推荐|帮我推荐|推荐一下|推荐|最新的?|新款|热门|高性价比|性价比|请问|想买|买什么|不知道买|哪款好?|怎么选|值不值得买|值得买|的)/g,
+      ' '
     );
-  if (brandCatMatch && brandCatMatch[1]) {
-    const phrase = brandCatMatch[1].replace(/\s+/g, '').trim();
-    if (phrase.length >= 3) {
-      return { query: phrase, budget };
+  const brandCatMatch = cleanedForCat.match(
+    /([\u4e00-\u9fa5A-Za-z0-9]{1,8})\s*(手机|笔记本电脑|笔记本|轻薄本|游戏本|吹风机|耳机|充电宝|平板电脑|平板|手表|显示器|空气净化器)/
+  );
+  if (brandCatMatch && brandCatMatch[1] && brandCatMatch[2]) {
+    const prefix = brandCatMatch[1].trim();
+    const cat = brandCatMatch[2].trim();
+    if (prefix.length >= 2) {
+      return { query: `${prefix}${cat}`.slice(0, 28), budget };
     }
   }
 
-  if (/笔记本|轻薄本|游戏本/.test(question)) return { query: '轻薄本 32G', budget };
+  if (/游戏本/.test(question)) return { query: '游戏本', budget };
+  if (/轻薄本/.test(question)) return { query: '轻薄本', budget };
+  if (/笔记本/.test(question)) return { query: '笔记本电脑', budget };
+  if (/平板/.test(question)) return { query: '平板电脑', budget };
+  if (/显示器/.test(question)) return { query: '显示器', budget };
+  if (/手表/.test(question)) return { query: '智能手表', budget };
   if (/充电宝|移动电源/.test(question)) return { query: '3C认证 充电宝', budget };
   if (/耳机|降噪/.test(question)) return { query: '降噪耳机', budget };
   if (/吹风机/.test(question)) return { query: '高速吹风机', budget };
@@ -1217,18 +1232,12 @@ export async function streamGlobalBuyingGuide(params: {
 
   const smzdmTask = (async () => {
     if (!hint.query || signal?.aborted) return;
-    pushStep({
-      id: 'smzdm',
-      icon: 'globe',
-      label: `检索「${hint.query}」近期全网好价爆料`,
-      status: 'running',
-    });
     let smzdmTimer: ReturnType<typeof setTimeout> | null = null;
     try {
       const smzdmRes = await Promise.race([
         searchSmzdmDeals(hint.query, 4),
         new Promise<null>((resolve) => {
-          smzdmTimer = setTimeout(() => resolve(null), 4000);
+          smzdmTimer = setTimeout(() => resolve(null), 3000);
         }),
       ]);
       if (smzdmRes && smzdmRes.ok && smzdmRes.items.length > 0) {
@@ -1244,16 +1253,57 @@ export async function streamGlobalBuyingGuide(params: {
       if (smzdmTimer) clearTimeout(smzdmTimer);
     }
 
-    pushStep({
-      id: 'smzdm',
-      icon: 'globe',
-      label: `检索「${hint.query}」近期全网好价爆料`,
-      detail:
-        smzdmHints.length > 0
-          ? `命中 ${smzdmHints.length} 条好价锚点（如 ${smzdmHints[0].mall} ${smzdmHints[0].priceText || ''}）`.trim()
-          : '暂无实时爆料返回，使用规格与市场价位库分析',
-      status: 'done',
-    });
+    if (smzdmHints.length === 0 && enableWebSearch !== false && !signal?.aborted) {
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        const dealRes = await Promise.race([
+          searchLiveWeb(`${hint.query} 什么值得买 好价`, {
+            provider: settings.webSearchProvider,
+            apiKey: settings.webSearchApiKey,
+            llmBaseUrl: settings.llmBaseUrl,
+            llmApiKey: settings.llmApiKey,
+            limit: 4,
+            signal,
+          }),
+          new Promise<null>((resolve) => {
+            fallbackTimer = setTimeout(() => resolve(null), 4000);
+          }),
+        ]);
+        if (dealRes && dealRes.ok && dealRes.items.length > 0) {
+          const picked = dealRes.items
+            .filter(
+              (item) =>
+                /(?:¥|￥)\s*\d+(?:\.\d{1,2})?|\d{2,5}\s*元/.test(`${item.title} ${item.snippet}`) ||
+                /smzdm\.com/i.test(item.url)
+            )
+            .slice(0, 3);
+          smzdmHints = picked.map((item) => {
+            const pm = `${item.title} ${item.snippet}`.match(
+              /(?:¥|￥)\s*\d+(?:\.\d{1,2})?|\d{2,5}\s*元/
+            );
+            return {
+              title: item.title,
+              priceText: pm ? pm[0].replace(/\s+/g, '') : '见详情',
+              mall: item.siteName || '全网好价',
+            };
+          });
+        }
+      } catch {
+        // Ignore network/timeout failures gracefully
+      } finally {
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+      }
+    }
+
+    if (smzdmHints.length > 0) {
+      pushStep({
+        id: 'smzdm',
+        icon: 'globe',
+        label: `检索「${hint.query}」近期全网好价爆料`,
+        detail: `命中 ${smzdmHints.length} 条好价锚点（如 ${smzdmHints[0].mall} ${smzdmHints[0].priceText || ''}）`.trim(),
+        status: 'done',
+      });
+    }
   })();
 
   const webSearchTask = (async () => {

@@ -4,8 +4,32 @@ import { calculateNetPrice, enrichAndRankOffers } from '../../shared/pricing.js'
 import { PLATFORM_LABELS, type AlertRecord } from '../../shared/types.js';
 import { fetchDirectUrlMetadata } from '../adapters/directUrl.js';
 import type { PriceLedgerDB } from '../db.js';
-import { syncGroupShipmentAndNotify } from './logisticsService.js';
+import {
+  applyCollectedOrders,
+  syncGroupShipmentAndNotify,
+  type CollectedOrderInput,
+} from './logisticsService.js';
 import { notifyAlert } from './notifier.js';
+
+export interface MonitorHooks {
+  fetchDetail?: (url: string) => Promise<{
+    ok: boolean;
+    price?: number | null;
+    title?: string;
+    imageUrl?: string;
+    needsLogin?: boolean;
+    blocked?: boolean;
+    error?: string;
+  }>;
+  collectOrders?: (platforms: Array<'jd' | 'taobao' | 'pdd'>) => Promise<
+    Array<{
+      platform: 'jd' | 'taobao' | 'pdd';
+      ok: boolean;
+      needsLogin: boolean;
+      orders: unknown[];
+    }>
+  >;
+}
 
 export async function evaluatePriceAlerts(
   db: PriceLedgerDB,
@@ -94,7 +118,8 @@ export async function evaluatePriceAlerts(
 
 export async function checkGroupPrices(
   db: PriceLedgerDB,
-  groupId: string
+  groupId: string,
+  hooks?: MonitorHooks
 ): Promise<{
   checkedCount: number;
   updatedCount: number;
@@ -119,21 +144,47 @@ export async function checkGroupPrices(
 
     if (offer.url && /^https?:\/\//i.test(offer.url)) {
       let fetchedPrice: number | undefined;
+      let fetchedImage: string | undefined;
       let errMsg: string | undefined;
+      let skipDirectFallback = false;
 
-      const meta = await fetchDirectUrlMetadata(offer.url);
-      if (meta.ok && meta.price && meta.price > 0) {
-        fetchedPrice = meta.price;
-      } else {
-        errMsg =
-          meta.error ||
-          '直连抓取受限，可在加载浏览器扩展后点「立即巡检」或浏览商品页自动同步';
+      if (hooks?.fetchDetail) {
+        try {
+          const ext = await hooks.fetchDetail(offer.url);
+          if (ext.ok && ext.price && ext.price > 0) {
+            fetchedPrice = ext.price;
+            if (!offer.imageUrl && ext.imageUrl) {
+              fetchedImage = ext.imageUrl;
+            }
+          } else if (ext.needsLogin || ext.blocked) {
+            skipDirectFallback = true;
+            errMsg = ext.error || '该渠道当前需登录或受风控限制';
+          }
+        } catch (err) {
+          errMsg = err instanceof Error ? err.message : String(err);
+        }
       }
 
+      if (fetchedPrice === undefined && !skipDirectFallback) {
+        const meta = await fetchDirectUrlMetadata(offer.url);
+        if (meta.ok && meta.price && meta.price > 0) {
+          fetchedPrice = meta.price;
+          if (!offer.imageUrl && meta.imageUrl) {
+            fetchedImage = meta.imageUrl;
+          }
+        } else {
+          errMsg =
+            errMsg ||
+            meta.error ||
+            '直连抓取受限，可在桌面端登录后点击「立即巡检」或单行「精准刷新」';
+        }
+      }
+
+      const imagePatch = fetchedImage ? { imageUrl: fetchedImage } : {};
       if (fetchedPrice && Math.abs(fetchedPrice - offer.listPrice) >= 0.01) {
         const res = db.updateOffer(
           offer.id,
-          { listPrice: fetchedPrice, lastCheckedAt: now },
+          { listPrice: fetchedPrice, lastCheckedAt: now, ...imagePatch },
           true
         );
         updatedCount++;
@@ -142,7 +193,7 @@ export async function checkGroupPrices(
           alertsCreated.push(...alts);
         }
       } else {
-        db.updateOffer(offer.id, { lastCheckedAt: now }, false);
+        db.updateOffer(offer.id, { lastCheckedAt: now, ...imagePatch }, false);
         if (errMsg) {
           warnings.push(`${PLATFORM_LABELS[offer.platform]}：${errMsg}`);
         }
@@ -188,7 +239,10 @@ export async function checkGroupPrices(
   return { checkedCount, updatedCount, alertsCreated, warnings };
 }
 
-export function startMonitorScheduler(db: PriceLedgerDB): () => void {
+export function createMonitorScheduler(
+  db: PriceLedgerDB,
+  hooks?: MonitorHooks
+): { stop: () => void; runNow: () => Promise<void> } {
   let running = false;
   let stopped = false;
   let lastRunAt = Date.now();
@@ -199,15 +253,54 @@ export function startMonitorScheduler(db: PriceLedgerDB): () => void {
     try {
       lastRunAt = Date.now();
       const groups = db.listGroupsRaw();
-      for (const g of groups) {
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
         if (stopped) return;
         if (g.status === 'archived') continue;
         try {
-          await checkGroupPrices(db, g.id);
+          await checkGroupPrices(db, g.id, hooks);
         } catch {
           // Keep monitor loop resilient
         }
+        if (hooks?.fetchDetail && i < groups.length - 1 && !stopped) {
+          await new Promise((r) => setTimeout(r, 1000));
+        }
       }
+
+      if (hooks?.collectOrders && !stopped) {
+        const platSet = new Set<'jd' | 'taobao' | 'pdd'>();
+        const normalizePlat = (p?: string | null): 'jd' | 'taobao' | 'pdd' | null => {
+          if (p === 'jd') return 'jd';
+          if (p === 'taobao' || p === 'tmall') return 'taobao';
+          if (p === 'pdd') return 'pdd';
+          return null;
+        };
+        for (const g of groups) {
+          if (g.status === 'purchased') {
+            const np = normalizePlat(g.purchasedPlatform);
+            if (np) platSet.add(np);
+          }
+        }
+        for (const s of db.listActiveShipments()) {
+          const np = normalizePlat(s.platform);
+          if (np) platSet.add(np);
+        }
+        const targetPlatforms = Array.from(platSet);
+        if (targetPlatforms.length > 0) {
+          try {
+            const outcomes = await hooks.collectOrders(targetPlatforms);
+            for (const o of outcomes) {
+              if (stopped) return;
+              if (!o.needsLogin && Array.isArray(o.orders) && o.orders.length > 0) {
+                await applyCollectedOrders(db, o.platform, o.orders as CollectedOrderInput[]);
+              }
+            }
+          } catch {
+            // Keep monitor loop resilient
+          }
+        }
+      }
+
       const activeShipments = db.listActiveShipments();
       for (const s of activeShipments) {
         if (stopped) return;
@@ -234,8 +327,18 @@ export function startMonitorScheduler(db: PriceLedgerDB): () => void {
   }, 60_000);
   timer.unref();
 
-  return () => {
-    stopped = true;
-    clearInterval(timer);
+  return {
+    stop: () => {
+      stopped = true;
+      clearInterval(timer);
+    },
+    runNow: tick,
   };
+}
+
+export function startMonitorScheduler(
+  db: PriceLedgerDB,
+  hooks?: MonitorHooks
+): () => void {
+  return createMonitorScheduler(db, hooks).stop;
 }

@@ -14,24 +14,14 @@ import {
 import { buildSearchRecommendations } from '../shared/recommendations.js';
 import { calculateNetPrice } from '../shared/pricing.js';
 import {
-  evaluatePassiveSkuMatch,
-  isGenericSkuLabel,
-  isSameSku,
-} from '../shared/skuMatch.js';
-import {
   inferLogisticsStatusFromText,
-  isDetailOrderUrl,
-  isSamePlatformFamily,
-  matchOrderToGroup,
-  type OrderMatchCandidate,
 } from '../shared/logistics.js';
 import type { AlertRecord, Platform, UserMemory } from '../shared/types.js';
 import { fetchDirectUrlMetadata } from './adapters/directUrl.js';
-import { searchSmzdmDeals } from './adapters/smzdm.js';
 import { searchLiveWeb } from './adapters/webSearch.js';
-import { buildBookmarkletCode } from './bookmarklet.js';
 import { PriceLedgerDB } from './db.js';
 import {
+  applyCollectedOrders,
   dispatchLogisticsAlerts,
   syncGroupShipmentAndNotify,
 } from './services/logisticsService.js';
@@ -65,7 +55,6 @@ import {
   isMaskedSecret,
   maskSecret,
   resolveSecurity,
-  rotateAuthToken,
   type CreateAppOptions,
 } from './security.js';
 
@@ -105,10 +94,8 @@ const UpdateGroupSchema = CreateGroupSchema.partial();
 
 const OfferSourceEnum = z.enum([
   'manual',
-  'bookmarklet',
+  'desktop',
   'extension',
-  'playwright',
-  'passive',
   'screenshot',
   'smzdm',
   'url',
@@ -185,23 +172,6 @@ const IngestSchema = z.object({
   source: OfferSourceEnum.optional(),
 });
 
-const PassiveSyncSchema = z.object({
-  mode: z.enum(['auto', 'switch_sku', 'add_variant']).optional(),
-  targetOfferId: z.string().max(120).optional(),
-  targetGroupId: z.string().max(120).optional(),
-  platform: PlatformEnum.optional(),
-  url: z.string().min(1).max(2000),
-  title: z.string().max(300).optional(),
-  price: z.number().nonnegative().nullable().optional(),
-  listPrice: z.number().nonnegative().nullable().optional(),
-  shopName: z.string().max(120).optional(),
-  skuLabel: z.string().max(120).optional(),
-  skuOptions: z.array(OfferSkuOptionSchema).max(60).optional(),
-  skuGroups: z.array(OfferSkuGroupSchema).max(10).optional(),
-  imageUrl: z.string().max(1000).optional(),
-  isOfficial: z.boolean().optional(),
-});
-
 const SettingsPatchSchema = z.object({
   llmBaseUrl: z.string().max(500).optional(),
   llmApiKey: z.string().max(500).optional(),
@@ -219,6 +189,8 @@ const SettingsPatchSchema = z.object({
   logisticsStalledHours: z.number().int().min(6).max(336).optional(),
   userCity: z.string().max(40).optional(),
   enableWeatherContext: z.boolean().optional(),
+  minimizeToTray: z.boolean().optional(),
+  desktopNotifications: z.boolean().optional(),
 });
 
 const LogisticsStatusEnum = z.enum([
@@ -250,7 +222,7 @@ const UpsertShipmentSchema = z.object({
     )
     .max(80)
     .optional(),
-  source: z.enum(['manual', 'api', 'extension']).optional(),
+  source: z.enum(['manual', 'api', 'desktop', 'extension']).optional(),
 });
 
 const PassiveLogisticsSyncSchema = z.object({
@@ -387,36 +359,6 @@ export function createApp(
   app.get('/api/updates/check', async (req, res) => {
     const result = await checkForUpdate({ force: req.query.force === '1' });
     res.json(result);
-  });
-
-  // 同源页面配对凭证：供「一键授权扩展连接」把 token 交给扩展
-  app.get('/api/auth/token', (req, res) => {
-    if (!sec.enabled) {
-      res.status(200).json({
-        token: '',
-        origin: `${req.protocol}://${req.get('host') || 'localhost:3456'}`,
-      });
-      return;
-    }
-    res.json({
-      token: sec.token,
-      origin: `${req.protocol}://${req.get('host') || `localhost:${sec.port}`}`,
-    });
-  });
-
-  // 轮换凭证：旧扩展 token 立即失效，需重新一键授权
-  app.post('/api/auth/rotate', (_req, res) => {
-    if (!sec.enabled) {
-      res.status(400).json({ error: '当前为测试模式，无需轮换凭证' });
-      return;
-    }
-    const next = rotateAuthToken(options.dataDir);
-    sec.token = next;
-    res.setHeader(
-      'Set-Cookie',
-      `${AUTH_COOKIE}=${next}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400`
-    );
-    res.json({ ok: true });
   });
 
   // Groups
@@ -922,7 +864,7 @@ export function createApp(
         isOfficial:
           data.isOfficial ?? /自营|官方|旗舰/.test(data.shopName || ''),
         inStock: true,
-        source: data.source ?? 'bookmarklet',
+        source: data.source ?? 'desktop',
       },
       true
     );
@@ -939,320 +881,6 @@ export function createApp(
     });
   });
 
-  // Passive browsing capture sync (updates matched watched items without auto-creating untracked items)
-  app.post('/api/passive-sync', async (req, res) => {
-    const parsed = PassiveSyncSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: '被动同步参数有误', details: parsed.error.flatten() });
-      return;
-    }
-
-    const data = parsed.data;
-    const mode = data.mode ?? 'auto';
-    const urlParsed = parseShareTextOrUrl(data.url);
-    const platform: Platform = data.platform ?? urlParsed?.platform ?? 'other';
-    const canonicalKey = canonicalOfferKey(platform, data.url);
-    const candidates = canonicalKey ? db.findOffersByCanonicalKey(canonicalKey) : [];
-
-    const incomingPrice = data.listPrice ?? data.price ?? null;
-    const incomingTitle = data.title ? sanitizeProductTitle(data.title) : '';
-    const incomingShop = data.shopName ? sanitizeShopName(data.shopName) : '';
-    const incomingSku = (data.skuLabel || '').trim();
-
-    if (mode === 'switch_sku') {
-      const targetOffer =
-        (data.targetOfferId ? db.getOfferById(data.targetOfferId) : null) ?? candidates[0] ?? null;
-      if (!targetOffer) {
-        res.status(404).json({ error: '目标报价不存在' });
-        return;
-      }
-      const safeTitle =
-        incomingTitle && !isGarbageProductTitle(incomingTitle)
-          ? incomingTitle
-          : targetOffer.title;
-      const safeShop = incomingShop || sanitizeShopName(targetOffer.shopName);
-      const nextPrice =
-        incomingPrice !== null && Number.isFinite(incomingPrice) && incomingPrice > 0
-          ? incomingPrice
-          : targetOffer.listPrice;
-
-      const updated = db.updateOffer(
-        targetOffer.id,
-        {
-          title: safeTitle,
-          shopName: safeShop,
-          url: data.url,
-          imageUrl: data.imageUrl?.trim() ? data.imageUrl.trim() : targetOffer.imageUrl,
-          skuLabel: incomingSku || targetOffer.skuLabel,
-          skuOptions:
-            data.skuOptions && data.skuOptions.length > 0
-              ? data.skuOptions
-              : targetOffer.skuOptions,
-          skuGroups:
-            data.skuGroups && data.skuGroups.length > 0
-              ? data.skuGroups
-              : targetOffer.skuGroups,
-          listPrice: nextPrice,
-          lastCheckedAt: new Date().toISOString(),
-        },
-        true
-      );
-      if (!updated) {
-        res.status(404).json({ error: '报价不存在' });
-        return;
-      }
-      const alerts = await evaluatePriceAlerts(
-        db,
-        updated.offer.id,
-        updated.oldNetPrice,
-        updated.newNetPrice
-      );
-      const group = db.getGroupById(updated.offer.groupId)!;
-      const priceDiff = Number((updated.newNetPrice - updated.oldNetPrice).toFixed(2));
-      res.status(200).json({
-        matched: true,
-        action: 'switched',
-        groupId: group.id,
-        groupName: group.name,
-        offerId: updated.offer.id,
-        skuLabel: updated.offer.skuLabel,
-        oldNetPrice: updated.oldNetPrice,
-        newNetPrice: updated.newNetPrice,
-        priceDiff,
-        targetPrice: group.targetPrice,
-        alertsCreated: alerts,
-      });
-      return;
-    }
-
-    if (mode === 'add_variant') {
-      const targetGroup =
-        (data.targetGroupId ? db.getGroupById(data.targetGroupId) : null) ??
-        (candidates[0] ? db.getGroupById(candidates[0].groupId) : null);
-      if (!targetGroup) {
-        res.status(404).json({ error: '目标商品组不存在' });
-        return;
-      }
-      const sameVariantOffer = candidates.find(
-        (c) =>
-          c.groupId === targetGroup.id &&
-          isSameSku(c, { url: data.url, skuLabel: incomingSku })
-      );
-      if (sameVariantOffer) {
-        const safeTitle =
-          incomingTitle && !isGarbageProductTitle(incomingTitle)
-            ? incomingTitle
-            : sameVariantOffer.title;
-        const safeShop = incomingShop || sanitizeShopName(sameVariantOffer.shopName);
-        const nextPrice =
-          incomingPrice !== null && Number.isFinite(incomingPrice) && incomingPrice > 0
-            ? incomingPrice
-            : sameVariantOffer.listPrice;
-        const updated = db.updateOffer(
-          sameVariantOffer.id,
-          {
-            title: safeTitle,
-            shopName: safeShop,
-            imageUrl: data.imageUrl?.trim() ? data.imageUrl.trim() : sameVariantOffer.imageUrl,
-            skuLabel: incomingSku && !isGenericSkuLabel(incomingSku) ? incomingSku : sameVariantOffer.skuLabel,
-            skuOptions:
-              data.skuOptions && data.skuOptions.length > 0
-                ? data.skuOptions
-                : sameVariantOffer.skuOptions,
-            skuGroups:
-              data.skuGroups && data.skuGroups.length > 0
-                ? data.skuGroups
-                : sameVariantOffer.skuGroups,
-            listPrice: nextPrice,
-            lastCheckedAt: new Date().toISOString(),
-          },
-          true
-        )!;
-        const alerts = await evaluatePriceAlerts(
-          db,
-          updated.offer.id,
-          updated.oldNetPrice,
-          updated.newNetPrice
-        );
-        const priceDiff = Number((updated.newNetPrice - updated.oldNetPrice).toFixed(2));
-        res.status(200).json({
-          matched: true,
-          action: 'updated',
-          groupId: targetGroup.id,
-          groupName: targetGroup.name,
-          offerId: updated.offer.id,
-          skuLabel: updated.offer.skuLabel,
-          oldNetPrice: updated.oldNetPrice,
-          newNetPrice: updated.newNetPrice,
-          priceDiff,
-          targetPrice: targetGroup.targetPrice,
-          alertsCreated: alerts,
-        });
-        return;
-      }
-
-      const fallbackTitle = candidates[0]?.title || targetGroup.name;
-      const safeTitle =
-        incomingTitle && !isGarbageProductTitle(incomingTitle)
-          ? incomingTitle
-          : fallbackTitle;
-      const safeShop = incomingShop || sanitizeShopName(candidates[0]?.shopName || '');
-      const listPrice =
-        incomingPrice !== null && Number.isFinite(incomingPrice) && incomingPrice > 0
-          ? incomingPrice
-          : (candidates[0]?.listPrice ?? 0);
-      const specFromTitle = extractSpecFromText(`${safeTitle} ${incomingSku}`);
-      const resolvedSkuLabel = incomingSku || extractModelVariantFromText(safeTitle);
-      const createdOffer = db.createOffer(
-        targetGroup.id,
-        {
-          platform,
-          shopName: safeShop,
-          title: safeTitle,
-          url: data.url,
-          canonicalKey,
-          imageUrl: data.imageUrl?.trim() || candidates[0]?.imageUrl || '',
-          skuLabel: resolvedSkuLabel,
-          skuOptions: data.skuOptions ?? candidates[0]?.skuOptions ?? [],
-          skuGroups: data.skuGroups ?? candidates[0]?.skuGroups ?? [],
-          specQty: specFromTitle.specQty ?? 1,
-          specUnit: specFromTitle.specUnit ?? '件',
-          listPrice,
-          fullReduction: 0,
-          coupon: 0,
-          subsidy: 0,
-          cashback: 0,
-          shippingFee: 0,
-          promoRules: {},
-          isOfficial: data.isOfficial ?? /自营|官方|旗舰/.test(safeShop),
-          inStock: true,
-          source: 'passive',
-        },
-        true
-      );
-      const net = calculateNetPrice(createdOffer).netPrice;
-      const alerts = await evaluatePriceAlerts(db, createdOffer.id, net, net);
-      res.status(201).json({
-        matched: true,
-        action: 'created_variant',
-        groupId: targetGroup.id,
-        groupName: targetGroup.name,
-        offerId: createdOffer.id,
-        skuLabel: createdOffer.skuLabel,
-        oldNetPrice: net,
-        newNetPrice: net,
-        priceDiff: 0,
-        targetPrice: targetGroup.targetPrice,
-        alertsCreated: alerts,
-      });
-      return;
-    }
-
-    const decision = evaluatePassiveSkuMatch(candidates, {
-      platform,
-      url: data.url,
-      skuLabel: incomingSku,
-      skuGroups: data.skuGroups,
-      skuOptions: data.skuOptions,
-    });
-
-    if (decision.status === 'untracked') {
-      res.status(200).json({
-        matched: false,
-        action: 'untracked',
-        canonicalKey,
-        recentGroups: db.listGroupSummaries().slice(0, 6).map((g) => ({
-          id: g.id,
-          name: g.name,
-        })),
-      });
-      return;
-    }
-
-    if (
-      decision.status === 'sku_mismatch' ||
-      decision.status === 'sku_unbound' ||
-      decision.status === 'sku_unselected'
-    ) {
-      const group = db.getGroupById(decision.primaryOffer.groupId);
-      res.status(200).json({
-        matched: false,
-        action: decision.status,
-        groupId: group?.id ?? decision.primaryOffer.groupId,
-        groupName: group?.name ?? '',
-        offerId: decision.primaryOffer.id,
-        trackedSkuLabel: decision.primaryOffer.skuLabel,
-        trackedPrice: calculateNetPrice(decision.primaryOffer).netPrice,
-        incomingSkuLabel: incomingSku,
-      });
-      return;
-    }
-
-    const existingOffer = decision.offer;
-    const safeTitle =
-      incomingTitle && !isGarbageProductTitle(incomingTitle)
-        ? incomingTitle
-        : existingOffer.title;
-    const safeShop = incomingShop || sanitizeShopName(existingOffer.shopName);
-    const nextPrice =
-      incomingPrice !== null && Number.isFinite(incomingPrice) && incomingPrice > 0
-        ? incomingPrice
-        : existingOffer.listPrice;
-    const nextSkuLabel =
-      incomingSku && !isGenericSkuLabel(incomingSku)
-        ? incomingSku
-        : existingOffer.skuLabel;
-
-    const updated = db.updateOffer(
-      existingOffer.id,
-      {
-        title: safeTitle,
-        shopName: safeShop,
-        url: pickRicherOfferUrl(platform, existingOffer.url, data.url),
-        imageUrl: data.imageUrl?.trim() ? data.imageUrl.trim() : existingOffer.imageUrl,
-        skuLabel: nextSkuLabel,
-        skuOptions:
-          data.skuOptions && data.skuOptions.length > 0
-            ? data.skuOptions
-            : existingOffer.skuOptions,
-        skuGroups:
-          data.skuGroups && data.skuGroups.length > 0
-            ? data.skuGroups
-            : existingOffer.skuGroups,
-        listPrice: nextPrice,
-        lastCheckedAt: new Date().toISOString(),
-      },
-      true
-    );
-
-    if (!updated) {
-      res.status(404).json({ error: '报价不存在' });
-      return;
-    }
-
-    const alerts = await evaluatePriceAlerts(
-      db,
-      updated.offer.id,
-      updated.oldNetPrice,
-      updated.newNetPrice
-    );
-    const group = db.getGroupById(updated.offer.groupId)!;
-    const priceDiff = Number((updated.newNetPrice - updated.oldNetPrice).toFixed(2));
-
-    res.status(200).json({
-      matched: true,
-      action: 'updated',
-      groupId: group.id,
-      groupName: group.name,
-      offerId: updated.offer.id,
-      oldNetPrice: updated.oldNetPrice,
-      newNetPrice: updated.newNetPrice,
-      priceDiff,
-      targetPrice: group.targetPrice,
-      alertsCreated: alerts,
-    });
-  });
-
   app.post('/api/passive-logistics-sync', async (req, res) => {
     const parsed = PassiveLogisticsSyncSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -1261,148 +889,8 @@ export function createApp(
     }
 
     const { platform, orders } = parsed.data;
-    const groups = db.listGroupsRaw();
-    const allShipments = db.listAllShipments();
-    const shipmentByGroupId = new Map(allShipments.map((s) => [s.groupId, s]));
-
-    const candidates: OrderMatchCandidate[] = groups
-      .filter((g) => g.status !== 'archived')
-      .map((g) => {
-        const offers = db.listOffersByGroup(g.id);
-        const ship = shipmentByGroupId.get(g.id);
-        return {
-          id: g.id,
-          name: g.name,
-          status: g.status,
-          purchasedPlatform: g.purchasedPlatform,
-          offerTitles: offers.map((o) => o.title).filter(Boolean),
-          offerCanonicalKeys: offers.map((o) => o.canonicalKey).filter(Boolean),
-          existingOrderId: ship?.orderId || undefined,
-          existingTrackingNo: ship?.trackingNo || undefined,
-        };
-      });
-
-    const updatedGroups: Array<{
-      groupId: string;
-      groupName: string;
-      trackingNo: string;
-      carrierName: string;
-      status: string;
-    }> = [];
-    const alertsCreated: AlertRecord[] = [];
-    const seenGroupIds = new Set<string>();
-
-    for (const order of orders) {
-      const hasProductTitle = Boolean(order.productTitle?.trim());
-      const hasTrackingNo = Boolean(order.trackingNo?.trim());
-      const hasOrderId = Boolean(order.orderId?.trim());
-      const hasItemUrls = Array.isArray(order.itemUrls) && order.itemUrls.some((u) => Boolean(u.trim()));
-      if (!hasProductTitle && !hasTrackingNo && !hasOrderId && !hasItemUrls) {
-        continue;
-      }
-
-      const matchedGroupId = matchOrderToGroup(order, platform, candidates);
-      if (!matchedGroupId || seenGroupIds.has(matchedGroupId)) continue;
-      const group = db.getGroupById(matchedGroupId);
-      if (!group) continue;
-      seenGroupIds.add(matchedGroupId);
-
-      const existing = db.getShipmentByGroupId(group.id);
-      const nextTrackingNo =
-        order.trackingNo?.trim() || existing?.trackingNo || '';
-      const combinedText = `${order.statusText || ''} ${order.latestTrace || ''} ${
-        order.traces?.[0]?.context || ''
-      }`.trim();
-      const nextStatus = inferLogisticsStatusFromText(
-        combinedText,
-        existing?.status ?? (nextTrackingNo ? 'in_transit' : 'pending_ship')
-      );
-
-      const incomingTraces = (order.traces ?? [])
-        .map((t) => ({
-          time: t.time.trim(),
-          context: t.context.trim(),
-          ...(t.location?.trim() ? { location: t.location.trim() } : {}),
-        }))
-        .filter((t) => t.context.length > 0);
-      const nextTraces =
-        incomingTraces.length > 0 ? incomingTraces : (existing?.traces ?? []);
-
-      let nextTrace = existing?.latestTrace || order.statusText?.trim() || '';
-      if (incomingTraces.length > 0) {
-        nextTrace = incomingTraces[0].context;
-      } else if (
-        order.latestTrace?.trim() &&
-        (!(existing?.traces && existing.traces.length > 0) || Boolean(order.trackingNo?.trim()))
-      ) {
-        nextTrace = order.latestTrace.trim();
-      }
-
-      const rawTraceTime = (order.latestTraceAt || incomingTraces[0]?.time || '').trim();
-      let parsedTraceAt: string | null = null;
-      if (rawTraceTime) {
-        const normalized = rawTraceTime.includes('T')
-          ? rawTraceTime
-          : rawTraceTime.replace(' ', 'T');
-        const ms = Date.parse(normalized);
-        if (Number.isFinite(ms)) {
-          parsedTraceAt = new Date(ms).toISOString();
-        } else {
-          const rawMs = Date.parse(rawTraceTime);
-          if (Number.isFinite(rawMs)) {
-            parsedTraceAt = new Date(rawMs).toISOString();
-          }
-        }
-      }
-      const nextTraceAt =
-        parsedTraceAt ??
-        (nextTrace !== existing?.latestTrace && nextTrace
-          ? new Date().toISOString()
-          : (existing?.latestTraceAt ?? null));
-
-      const incomingOrderUrl = order.orderUrl?.trim() || '';
-      const existingOrderUrl = existing?.orderUrl?.trim() || '';
-      const nextOrderUrl =
-        existingOrderUrl && isDetailOrderUrl(existingOrderUrl) && !isDetailOrderUrl(incomingOrderUrl)
-          ? existingOrderUrl
-          : incomingOrderUrl || existingOrderUrl;
-
-      let resolvedPlatform = platform || existing?.platform || group.purchasedPlatform || 'other';
-      const preferredFamilySource = existing?.platform || group.purchasedPlatform;
-      if (preferredFamilySource && isSamePlatformFamily(preferredFamilySource, platform)) {
-        resolvedPlatform = preferredFamilySource;
-      }
-
-      const { prev, shipment } = db.upsertShipment(group.id, {
-        platform: resolvedPlatform,
-        orderId: order.orderId?.trim() || existing?.orderId || '',
-        trackingNo: nextTrackingNo,
-        carrierName: order.carrierName?.trim() || existing?.carrierName || '',
-        orderUrl: nextOrderUrl,
-        status: nextStatus,
-        latestTrace: nextTrace,
-        latestTraceAt: nextTraceAt,
-        traces: nextTraces,
-        source: 'extension',
-        lastCheckedAt: new Date().toISOString(),
-      });
-
-      const alerts = await dispatchLogisticsAlerts(db, group, prev, shipment);
-      alertsCreated.push(...alerts);
-      updatedGroups.push({
-        groupId: group.id,
-        groupName: group.name,
-        trackingNo: shipment.trackingNo,
-        carrierName: shipment.carrierName,
-        status: shipment.status,
-      });
-    }
-
-    res.json({
-      matchedCount: updatedGroups.length,
-      updatedGroups,
-      alertsCreated,
-    });
+    const result = await applyCollectedOrders(db, platform, orders);
+    res.json(result);
   });
 
   // Search Cache + Search History
@@ -1418,7 +906,7 @@ export function createApp(
 
   app.post('/api/search/cache', (req, res) => {
     const keyword = typeof req.body?.keyword === 'string' ? req.body.keyword.trim() : '';
-    const engine = req.body?.engine === 'playwright' ? 'playwright' : 'extension';
+    const engine = req.body?.engine === 'extension' ? 'extension' : 'desktop';
     const results = Array.isArray(req.body?.results) ? req.body.results : null;
     const elapsedMs = Number(req.body?.elapsedMs) || 0;
     if (!keyword || !results) {
@@ -1435,7 +923,7 @@ export function createApp(
 
   app.post('/api/search/history', (req, res) => {
     const keyword = typeof req.body?.keyword === 'string' ? req.body.keyword.trim() : '';
-    const engine = typeof req.body?.engine === 'string' ? req.body.engine : 'extension';
+    const engine = typeof req.body?.engine === 'string' ? req.body.engine : 'desktop';
     const resultCount = Number(req.body?.resultCount) || 0;
     if (!keyword) {
       res.status(400).json({ error: '关键词不能为空' });
@@ -1460,13 +948,6 @@ export function createApp(
     const groups = db.listGroupsRaw();
     const recommendations = buildSearchRecommendations(history, groups, 8);
     res.json({ recommendations });
-  });
-
-  // Live SMZDM search
-  app.get('/api/search/smzdm', async (req, res) => {
-    const q = typeof req.query.q === 'string' ? req.query.q : '';
-    const result = await searchSmzdmDeals(q);
-    res.json(result);
   });
 
   // Trigger manual price check for a group
@@ -2203,33 +1684,6 @@ export function createApp(
       '降价与价保提醒通道已连通！当商品跌破目标价或触发价保退差时，你将收到实时通知。'
     );
     res.status(result.ok ? 200 : 400).json(result);
-  });
-
-  // Bookmarklet generator
-  app.get('/api/bookmarklet', (req, res) => {
-    const originParam = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
-    const inferredOrigin =
-      originParam || `${req.protocol}://${req.get('host') || 'localhost:3456'}`;
-    if (sec.enabled) {
-      try {
-        const u = new URL(inferredOrigin);
-        const port = Number(u.port) || (u.protocol === 'https:' ? 443 : 80);
-        if (
-          !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) ||
-          !sec.allowedPorts.includes(port)
-        ) {
-          res.status(400).json({ error: '书签目标地址必须是本地回环服务' });
-          return;
-        }
-      } catch {
-        res.status(400).json({ error: '书签目标地址无效' });
-        return;
-      }
-    }
-    res.json({
-      origin: inferredOrigin,
-      code: buildBookmarkletCode(inferredOrigin),
-    });
   });
 
   // Demo reset / clear & Full Backup Export / Import

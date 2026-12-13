@@ -1,12 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   CheckCircle2,
   Download,
   Globe,
   LocateFixed,
+  LogIn,
+  LogOut,
   RefreshCw,
   RotateCcw,
   Send,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -20,7 +24,14 @@ import {
   type WebSearchProvider,
 } from '@shared/types';
 import { api, isMaskedSecretInput } from '../api';
-import { authorizeExtension } from '../extBridge';
+import {
+  clearPlatformCookies,
+  getPlatformLoginState,
+  isDesktopApp,
+  openOrderLoginViaDesktop,
+  openPlatformLogin,
+  testDesktopNotification,
+} from '../desktopBridge';
 import { APP_VERSION } from '@shared/appMeta';
 
 interface SettingsDrawerProps {
@@ -44,7 +55,6 @@ export function SettingsDrawer({
   const [detectingCity, setDetectingCity] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
-  const [authorizing, setAuthorizing] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMsg, setUpdateMsg] = useState('');
   const [updateReleaseUrl, setUpdateReleaseUrl] = useState<string | null>(null);
@@ -54,13 +64,36 @@ export function SettingsDrawer({
   const [restoring, setRestoring] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const backupFileRef = useRef<HTMLInputElement | null>(null);
+  const desktop = isDesktopApp();
+  const [loginState, setLoginState] = useState<{
+    jd: boolean;
+    taobao: boolean;
+    pdd: boolean;
+  } | null>(null);
+  const [loadingLoginState, setLoadingLoginState] = useState(false);
+  const [busyAccountKey, setBusyAccountKey] = useState<string | null>(null);
+  const [accountNotice, setAccountNotice] = useState('');
+  const [testingNotify, setTestingNotify] = useState(false);
+
+  const refreshLoginState = useCallback(async () => {
+    if (!isDesktopApp()) return;
+    setLoadingLoginState(true);
+    try {
+      const state = await getPlatformLoginState();
+      setLoginState(state);
+    } finally {
+      setLoadingLoginState(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     setStatusMsg('');
+    setAccountNotice('');
     setModels([]);
     void api.getSettings().then((res) => setForm(res.settings));
-  }, [open]);
+    void refreshLoginState();
+  }, [open, refreshLoginState]);
 
   if (!open || !form) return null;
 
@@ -141,37 +174,6 @@ export function SettingsDrawer({
     }
   };
 
-  const handleAuthorizeExtension = async () => {
-    setAuthorizing(true);
-    setStatusMsg('');
-    try {
-      const { token, origin } = await api.getExtensionToken();
-      if (!token) {
-        setStatusMsg('当前为测试模式，无需授权扩展');
-        return;
-      }
-      const res = await authorizeExtension({ token, origin });
-      setStatusMsg(
-        res.ok
-          ? `扩展授权成功，采集通道已连通（服务地址 ${origin}）。`
-          : `授权失败：${res.error || '请确认扩展已安装启用，然后刷新页面重试'}`
-      );
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : '授权失败');
-    } finally {
-      setAuthorizing(false);
-    }
-  };
-
-  const handleRotateAuthToken = async () => {    setStatusMsg('');
-    try {
-      await api.rotateAuthToken();
-      setStatusMsg('本地凭证已轮换，请在扩展里重新执行「一键授权扩展连接」。');
-    } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : '轮换失败');
-    }
-  };
-
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     setUpdateMsg('');
@@ -233,26 +235,6 @@ export function SettingsDrawer({
         <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: isPage ? 'visible' : 'hidden' }}>
 
           <div className="field" style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
-            <label>采集通道授权</label>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={authorizing}
-                onClick={handleAuthorizeExtension}
-              >
-                {authorizing ? '授权中...' : '一键授权扩展连接'}
-              </button>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={handleRotateAuthToken}>
-                轮换凭证
-              </button>
-              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                同源网页自动无感配对；扩展首次使用需在此授权一次。轮换后所有扩展需重新授权。
-              </span>
-            </div>
-          </div>
-
-          <div className="field" style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
             <label>版本与更新</label>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <button
@@ -289,6 +271,157 @@ export function SettingsDrawer({
             </div>
           </div>
           <div className="modal-body" style={isPage ? { padding: '18px 22px' } : undefined}>
+            {desktop && (
+              <>
+                <div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      marginBottom: 6,
+                    }}
+                  >
+                    <h4 style={{ margin: 0, fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <ShieldCheck size={15} />
+                      平台账号状态（共享持久化登录态）
+                    </h4>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={loadingLoginState}
+                      onClick={() => void refreshLoginState()}
+                    >
+                      <RefreshCw size={12} className={loadingLoginState ? 'spin' : undefined} />
+                      刷新状态
+                    </button>
+                  </div>
+                  <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-muted)' }}>
+                    搜索、刷新报价、SKU 切换与订单同步共用应用内登录态（仅保存在本机）。若遇到风控验证或需切换账号，可在此重新登录或清除对应平台 Cookie。
+                  </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {(
+                      [
+                        { key: 'jd', label: '京东' },
+                        { key: 'taobao', label: '淘宝 / 天猫' },
+                        { key: 'pdd', label: '拼多多' },
+                      ] as const
+                    ).map((plat) => {
+                      const loggedIn = Boolean(loginState?.[plat.key]);
+                      return (
+                        <div
+                          key={plat.key}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            flexWrap: 'wrap',
+                            padding: '8px 12px',
+                            borderRadius: 10,
+                            border: '1px solid var(--border)',
+                            background: 'var(--bg-subtle)',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <strong style={{ fontSize: 13 }}>{plat.label}</strong>
+                            <span
+                              className={`pill ${loggedIn ? 'pill-deal' : 'pill-neutral'}`}
+                              style={{ fontSize: 11.5 }}
+                            >
+                              {loginState === null
+                                ? '检测中...'
+                                : loggedIn
+                                  ? '已登录'
+                                  : '未登录'}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={busyAccountKey !== null}
+                              onClick={async () => {
+                                setBusyAccountKey(`login:${plat.key}`);
+                                setAccountNotice('');
+                                try {
+                                  const res = await openPlatformLogin(plat.key);
+                                  await refreshLoginState();
+                                  setAccountNotice(
+                                    res.loggedIn
+                                      ? `${plat.label} 已完成登录并保存会话。`
+                                      : `已关闭 ${plat.label} 登录窗口。`
+                                  );
+                                } finally {
+                                  setBusyAccountKey(null);
+                                }
+                              }}
+                            >
+                              <LogIn size={12} />
+                              {loggedIn ? '重新登录' : '登录'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={busyAccountKey !== null}
+                              onClick={async () => {
+                                setBusyAccountKey(`order:${plat.key}`);
+                                setAccountNotice('');
+                                try {
+                                  const res = await openOrderLoginViaDesktop(plat.key);
+                                  await refreshLoginState();
+                                  setAccountNotice(
+                                    res.loggedIn
+                                      ? `${plat.label} 订单页已完成登录，可自动同步运单与物流。`
+                                      : `已关闭 ${plat.label} 订单页登录窗口。`
+                                  );
+                                } finally {
+                                  setBusyAccountKey(null);
+                                }
+                              }}
+                            >
+                              订单页登录
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              disabled={busyAccountKey !== null || !loggedIn}
+                              onClick={async () => {
+                                setBusyAccountKey(`clear:${plat.key}`);
+                                setAccountNotice('');
+                                try {
+                                  const res = await clearPlatformCookies(plat.key);
+                                  await refreshLoginState();
+                                  setAccountNotice(
+                                    res.ok
+                                      ? `已清除 ${plat.label} 登录态（共移除 ${res.removed} 条 Cookie）。`
+                                      : res.error || `清除 ${plat.label} 登录态失败`
+                                  );
+                                } finally {
+                                  setBusyAccountKey(null);
+                                }
+                              }}
+                            >
+                              <LogOut size={12} />
+                              退出登录
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {accountNotice && (
+                    <div style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-secondary)' }}>
+                      {accountNotice}
+                    </div>
+                  )}
+                </div>
+
+                <hr style={{ border: 'none', borderTop: '1px solid var(--border)', width: '100%' }} />
+              </>
+            )}
+
             <div>
               <h4 style={{ margin: '0 0 6px', fontSize: 13.5 }}>通用大模型接入（填入 API URL + Key 自动选模型）</h4>
               <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-muted)' }}>
@@ -557,6 +690,68 @@ export function SettingsDrawer({
 
             <hr style={{ border: 'none', borderTop: '1px solid var(--border)', width: '100%' }} />
 
+            {desktop && (
+              <>
+                <div>
+                  <h4 style={{ margin: '0 0 8px', fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Bell size={15} />
+                    桌面端托盘与系统通知
+                  </h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                      <input
+                        type="checkbox"
+                        checked={form.minimizeToTray}
+                        onChange={(e) =>
+                          setForm({ ...form, minimizeToTray: e.target.checked })
+                        }
+                      />
+                      关闭主窗口时最小化到系统托盘（保持后台自动盯盘与采集）
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                      <input
+                        type="checkbox"
+                        checked={form.desktopNotifications}
+                        onChange={(e) =>
+                          setForm({ ...form, desktopNotifications: e.target.checked })
+                        }
+                      />
+                      开启 Windows 桌面原生弹窗提醒（降价 / 价保退差 / 物流变动）
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={testingNotify}
+                        onClick={async () => {
+                          setTestingNotify(true);
+                          setStatusMsg('');
+                          try {
+                            const res = await testDesktopNotification();
+                            setStatusMsg(
+                              res.ok
+                                ? '已触发桌面测试通知，请查看系统右下角通知提示。'
+                                : res.error || '发送桌面测试通知失败'
+                            );
+                          } finally {
+                            setTestingNotify(false);
+                          }
+                        }}
+                      >
+                        <Bell size={13} />
+                        {testingNotify ? '发送中...' : '发送测试桌面通知'}
+                      </button>
+                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                        记得点击底部「保存设置」使托盘与通知开关持久化生效
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <hr style={{ border: 'none', borderTop: '1px solid var(--border)', width: '100%' }} />
+              </>
+            )}
+
             <div>
               <h4 style={{ margin: '0 0 8px', fontSize: 13.5 }}>降价与价保退差推送 Webhook</h4>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -637,7 +832,7 @@ export function SettingsDrawer({
             <div>
               <h4 style={{ margin: '0 0 6px', fontSize: 13.5 }}>物流监控与快递查询 API（混合模式）</h4>
               <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-muted)' }}>
-                支持浏览器扩展在京东/淘宝/拼多多订单页自动被动同步物流；若填了快递单号，也可配置快递100 / 快递鸟 Key 让后端定时追踪轨迹并推送已发货、派送中、已签收与滞留告警到上方 Webhook。
+                桌面端内置京东/淘宝/拼多多订单同步；若填了快递单号，也可配置快递100 / 快递鸟 Key 让后端定时追踪轨迹并推送已发货、派送中、已签收与滞留告警到上方 Webhook。
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div className="calc-grid">
@@ -693,7 +888,7 @@ export function SettingsDrawer({
                       onChange={(e) =>
                         setForm({ ...form, logisticsApiKey: e.target.value })
                       }
-                      placeholder="留空则依赖扩展被动同步或公共通道"
+                      placeholder="留空则使用桌面端订单同步或公共通道"
                     />
                   </div>
                 </div>

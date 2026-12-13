@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-const EXTRACTORS_PATH = path.resolve('extension/parsers/extractors.js');
+const EXTRACTORS_PATH = path.resolve('electron/parsers/extractors.js');
 const EXTRACTORS_CODE = fs.readFileSync(EXTRACTORS_PATH, 'utf8');
 
 interface MockImgSpec {

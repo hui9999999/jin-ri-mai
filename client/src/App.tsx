@@ -27,7 +27,6 @@ import {
   type OfferSkuGroup,
   type OfferSkuOption,
   type Platform,
-  type PlatformHealthMap,
   type PlatformOffer,
   type PlatformSearchResult,
   type SearchHistoryEntry,
@@ -39,30 +38,18 @@ import {
 import { filterAndEnrichSearchItems } from '@shared/searchFilter';
 import { api } from './api';
 import {
-  clearExtCacheViaExtension,
-  detectExtension,
-  enrichSyncedSearchResult,
-  fetchDetailViaExtension,
-  fetchSkusViaExtension,
-  getPlatformStatusViaExtension,
-  openForegroundTabViaExtension,
-  resetPlatformStatusViaExtension,
-  searchViaExtension,
-  searchViaDesktop,
-  openPlatformLogin,
-  isDesktopApp,
   collectOrdersViaDesktop,
+  fetchDetailViaDesktop,
+  fetchSkusViaDesktop,
   getPlatformLoginState,
+  isDesktopApp,
+  onCommerceIngested,
+  onNavigateGroup,
   openOrderLoginViaDesktop,
-  selectSkuViaExtension,
-  setPassiveSyncViaExtension,
-  subscribeExtEvents,
-  syncOpenOrderTabsViaExtension,
-  type ExtCacheStats,
-  type ExtGovernanceState,
-  type PassiveSyncEventPayload,
-  type SearchResultSyncedPayload,
-} from './extBridge';
+  openPlatformLogin,
+  searchViaDesktop,
+  selectSkuViaDesktop,
+} from './desktopBridge';
 import { SideNav, type AppPage } from './components/SideNav';
 import { TopBar } from './components/TopBar';
 import { WatchlistRail, type RailFilter } from './components/WatchlistRail';
@@ -95,11 +82,6 @@ const QuickImportModal = lazy(() =>
     default: m.QuickImportModal,
   }))
 );
-const BookmarkletModal = lazy(() =>
-  import('./components/BookmarkletModal').then((m) => ({
-    default: m.BookmarkletModal,
-  }))
-);
 const AlertsDrawer = lazy(() =>
   import('./components/AlertsDrawer').then((m) => ({
     default: m.AlertsDrawer,
@@ -110,25 +92,6 @@ const SettingsDrawer = lazy(() =>
     default: m.SettingsDrawer,
   }))
 );
-
-function decodeBookmarkletPayload(b64: string): ImportPrefill | null {
-  try {
-    const json = decodeURIComponent(escape(atob(b64)));
-    const data = JSON.parse(json) as Record<string, unknown>;
-    return {
-      platform: typeof data.platform === 'string' ? (data.platform as Platform) : 'other',
-      title: typeof data.title === 'string' ? data.title : '',
-      price: typeof data.price === 'number' ? data.price : null,
-      url: typeof data.url === 'string' ? data.url : '',
-      shopName: typeof data.shopName === 'string' ? data.shopName : '',
-      skuLabel: typeof data.skuLabel === 'string' ? data.skuLabel : '',
-      imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : '',
-      source: 'bookmarklet',
-    };
-  } catch {
-    return null;
-  }
-}
 
 export function App() {
   const [groups, setGroups] = useState<GroupSummary[]>([]);
@@ -150,12 +113,13 @@ export function App() {
   const [purchasedPlatformInput, setPurchasedPlatformInput] = useState<Platform>('jd');
   const [checkingPrices, setCheckingPrices] = useState(false);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
+  const [bannerAction, setBannerAction] = useState<{
+    label: string;
+    onClick: () => void;
+  } | null>(null);
 
-  // Extension & Live Search state
-  const [extensionReady, setExtensionReady] = useState(false);
-  const [extPlatformStatus, setExtPlatformStatus] = useState<PlatformHealthMap | null>(null);
-  const [passiveSyncEnabled, setPassiveSyncEnabled] = useState(true);
-  const [extCacheStats, setExtCacheStats] = useState<ExtCacheStats | null>(null);
+  // Desktop capture & Live Search state
+  const desktopReady = isDesktopApp();
   const [activePage, setActivePage] = useState<AppPage>('ledger');
   const activePageRef = useRef<AppPage>(activePage);
   activePageRef.current = activePage;
@@ -335,140 +299,36 @@ export function App() {
         .catch(() => {});
     }, 350);
 
-    void detectExtension().then((ready) => {
-      setExtensionReady(ready);
-      if (ready) {
-        void getPlatformStatusViaExtension().then((st) => {
-          if (st) {
-            setExtPlatformStatus(st.platforms);
-            setPassiveSyncEnabled(st.passiveSyncEnabled);
-            setExtCacheStats(st.cacheStats);
-          }
-        });
-      }
-    });
+    const offNavigate = desktopReady
+      ? onNavigateGroup((gid) => {
+          if (gid) jumpToGroupWithFilterRef.current(gid);
+        })
+      : () => {};
 
-    const onReadyMsg = (ev: MessageEvent) => {
-      if (ev.data?.channel === 'PRICE_LEDGER_EXT_READY') {
-        setExtensionReady(true);
-        void getPlatformStatusViaExtension().then((st) => {
-          if (st) {
-            setExtPlatformStatus(st.platforms);
-            setPassiveSyncEnabled(st.passiveSyncEnabled);
-            setExtCacheStats(st.cacheStats);
+    const offIngested = desktopReady
+      ? onCommerceIngested(async ({ groupId, groupName, price, action }) => {
+          await refreshGroups(groupId);
+          await refreshAlerts();
+          if (selectedIdRef.current === groupId) {
+            await loadDetail(groupId, sortByRef.current);
           }
-        });
-      }
-    };
-    window.addEventListener('message', onReadyMsg);
-
-    const unsubscribeExt = subscribeExtEvents((eventName, payload) => {
-      if (eventName === 'PLATFORM_STATUS_CHANGED' && payload) {
-        const st = payload as ExtGovernanceState;
-        if (st.platforms) setExtPlatformStatus(st.platforms);
-        if (typeof st.passiveSyncEnabled === 'boolean') {
-          setPassiveSyncEnabled(st.passiveSyncEnabled);
-        }
-        if (st.cacheStats) setExtCacheStats(st.cacheStats);
-      } else if (eventName === 'PASSIVE_SYNC_EVENT' && payload) {
-        const ev = payload as PassiveSyncEventPayload;
-        void refreshGroups(selectedIdRef.current);
-        void refreshAlerts();
-        if (ev.type === 'logistics_updated') {
-          void refreshShipments();
-          const hit = ev.updatedGroups?.some((u) => u.groupId === selectedIdRef.current);
-          if (hit && selectedIdRef.current) {
-            void loadDetail(selectedIdRef.current, sortByRef.current);
-          }
-          const summary = (ev.updatedGroups ?? [])
-            .map((u) => {
-              const track = u.trackingNo
-                ? `（${u.carrierName ? `${u.carrierName} ` : ''}${u.trackingNo}）`
-                : '';
-              return `「${u.groupName}」${track}`;
-            })
-            .join('、');
-          setBannerNotice(
-            `订单页自动同步：已更新 ${ev.matchedCount ?? 1} 条物流进度${summary ? `：${summary}` : ''}。`
-          );
-          return;
-        }
-        if (selectedIdRef.current && ev.groupId === selectedIdRef.current) {
-          void loadDetail(ev.groupId, sortByRef.current);
-        }
-        if (ev.type === 'switched') {
-          setBannerNotice(
-            `已切换「${ev.groupName || ev.title || ''}」盯盘型号为「${ev.skuLabel || '新规格'}」（¥${ev.price ?? '-'}）`
-          );
-          return;
-        }
-        if (ev.type === 'created_variant') {
-          setBannerNotice(
-            `已将新规格「${ev.skuLabel || '新规格'}」（¥${ev.price ?? '-'}）另存到「${ev.groupName || ''}」对比账本`
-          );
-          return;
-        }
-        const diffText =
-          typeof ev.priceDiff === 'number' && ev.priceDiff < -0.01
-            ? `，降价 ¥${Math.abs(ev.priceDiff)}`
-            : typeof ev.priceDiff === 'number' && ev.priceDiff > 0.01
-              ? `，涨价 ¥${ev.priceDiff}`
-              : '';
-        setBannerNotice(
-          `浏览自动同步：「${ev.groupName || ev.title || ''}」最新价 ¥${ev.price ?? '-'}${diffText}（已更新账本）`
-        );
-      } else if (eventName === 'SEARCH_RESULT_SYNCED' && payload) {
-        const ev = payload as SearchResultSyncedPayload;
-        const syncedKw = (ev.keyword || '').trim();
-        const currentKw = liveKeywordRef.current.trim();
-        const kwMatched =
-          Boolean(syncedKw) &&
-          ((Boolean(currentKw) && syncedKw.toLowerCase() === currentKw.toLowerCase()) ||
-            (!currentKw && activePageRef.current === 'search'));
-        if (!kwMatched || !ev.result) return;
-        if (!currentKw) {
-          setLiveKeyword(syncedKw);
-        }
-        const enriched = enrichSyncedSearchResult(syncedKw, ev.result);
-        setLiveResults((prev) => {
-          const merged = mergePlatformResults(prev, [enriched]);
-          void api.saveSearchCache({
-            keyword: currentKw || syncedKw,
-            engine: 'extension',
-            results: merged,
-            elapsedMs: 0,
+          setBannerNotice(`${action === 'updated' ? '已更新' : '已收录'}「${groupName}」¥${price}`);
+          setBannerAction({
+            label: '查看商品组',
+            onClick: () => {
+              setBannerAction(null);
+              jumpToGroupWithFilterRef.current(groupId);
+            },
           });
-          return merged;
-        });
-        setLoadingPlatforms((prev) => {
-          const rest = prev.filter((p) => p !== ev.platform);
-          if (rest.length === 0) setLiveSearching(false);
-          return rest;
-        });
-        setLiveExtNotice(null);
-        setBannerNotice(
-          `已从前台页面同步${PLATFORM_LABELS[ev.platform] ?? ev.platform} ${enriched.items.length} 条结果（0 额外后台请求）`
-        );
-      }
-    });
-
-    const params = new URLSearchParams(window.location.search);
-    const importB64 = params.get('import');
-    if (importB64) {
-      const decoded = decodeBookmarkletPayload(importB64);
-      if (decoded) {
-        setImportPrefill(decoded);
-        setImportOpen(true);
-      }
-      window.history.replaceState({}, '', window.location.pathname);
-    }
+        })
+      : () => {};
 
     return () => {
       clearTimeout(secondaryTimer);
-      window.removeEventListener('message', onReadyMsg);
-      unsubscribeExt();
+      offNavigate();
+      offIngested();
     };
-  }, [refreshGroups, refreshAlerts, refreshShipments, refreshHistory, refreshMemories, loadDetail]);
+  }, [desktopReady, refreshGroups, refreshAlerts, refreshShipments, refreshHistory, refreshMemories, loadDetail]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -545,14 +405,11 @@ export function App() {
         }
       }
 
-      // 桌面端由主进程隐藏窗口采集，不依赖浏览器扩展，无需此项检查
-      if (!extensionReady && !isDesktopApp()) {
+      if (!desktopReady) {
         if (seededResults.length === 0) {
           setLiveResults([]);
         }
-        setLiveExtNotice(
-          '采集扩展尚未就绪。请先点击「浏览器扩展 · 去安装/启用」加载扩展，或刷新页面后重试。'
-        );
+        setLiveExtNotice('请在桌面应用中运行三平台实时搜同款。');
         return;
       }
 
@@ -564,11 +421,10 @@ export function App() {
 
       let workingResults = [...seededResults];
       let anyOk = false;
-      const extErrors: string[] = [];
+      const errors: string[] = [];
 
       await Promise.all(
         platformsToFetch.map(async (plat) => {
-          // 桌面端优先用主进程隐藏窗口采集（Electron 无 chrome.tabs.create）
           const deskRes = await searchViaDesktop(plat, clean).catch(() => ({
             ok: false as const,
             error: '桌面采集异常',
@@ -578,8 +434,6 @@ export function App() {
           if (deskRes.ok && deskRes.result) {
             const r = deskRes.result;
             const mappedStatus = (r.status === 'tmall' ? 'ok' : r.status) as PlatformSearchResult['status'];
-            // 桌面采集拿到任何明确结论（有结果 / 需登录 / 空）都以其为准，
-            // 不再回退到浏览器扩展，避免「拒绝来自非授信页面」这类无效报错。
             workingResults = mergePlatformResults(workingResults, [
               {
                 platform: plat,
@@ -591,23 +445,9 @@ export function App() {
             ]);
             setLiveResults(workingResults);
             if (mappedStatus === 'ok') anyOk = true;
-            else if (r.message) extErrors.push(r.message);
-            setLoadingPlatforms((prev) => prev.filter((p) => p !== plat));
-            return;
-          }
-
-          // 桌面采集不可用（非桌面环境或通道异常）时才走浏览器扩展
-          const extRes = await searchViaExtension(clean, [plat], forceRefresh);
-          if (searchSeqRef.current !== seq) return;
-          if (extRes.ok && extRes.results[0]) {
-            anyOk = true;
-            const platResult = extRes.results[0];
-            workingResults = mergePlatformResults(workingResults, [platResult]);
-            setLiveResults(workingResults);
-          } else if (extRes.error) {
-            extErrors.push(extRes.error);
+            else if (r.message) errors.push(r.message);
           } else if (deskRes.error) {
-            extErrors.push(deskRes.error);
+            errors.push(deskRes.error);
           }
           setLoadingPlatforms((prev) => prev.filter((p) => p !== plat));
         })
@@ -624,41 +464,22 @@ export function App() {
         if (workingResults.some((r) => r.status === 'ok' && r.items.length > 0)) {
           void api.saveSearchCache({
             keyword: clean,
-            engine: 'extension',
+            engine: 'desktop',
             results: workingResults,
             elapsedMs: totalElapsed,
           });
         }
-        void api.recordSearchHistory(clean, 'extension', totalCount).then(refreshHistory);
+        void api.recordSearchHistory(clean, 'desktop', totalCount).then(refreshHistory);
         return;
       }
 
-      if (
-        extErrors.some((e) => /context invalidated|扩展已重新加载|扩展响应超时/i.test(e))
-      ) {
-        setLiveExtNotice(
-          '浏览器扩展刚刚更新或重载，当前页面桥接已断开。请点击右侧「刷新页面」恢复扩展连接后再搜。'
-        );
-        return;
+      if (errors.length > 0) {
+        setLiveExtNotice(errors[0]);
       }
-
-      // 桌面端采集已给出各平台结论（如需登录），错误信息已展示在对应平台卡里。
-      // 「拒绝来自非授信页面的请求」属于扩展未配对产生的噪音，桌面端不再横幅提示。
-      if (isDesktopApp()) {
-        const meaningful = extErrors.find(
-          (e) => !/拒绝来自非授信页面|扩展响应超时|未检测到/i.test(e)
-        );
-        if (meaningful) setLiveExtNotice(meaningful);
-        return;
-      }
-
-      setLiveExtNotice(
-        extErrors[0] || '未能从浏览器扩展获取搜索结果，请确认扩展已启用后重试。'
-      );
     } catch (err) {
       if (searchSeqRef.current === seq) {
         setLiveExtNotice(
-          `搜索请求异常：${err instanceof Error ? err.message : '请求失败'}。请确认扩展状态后重试。`
+          `搜索请求异常：${err instanceof Error ? err.message : '请求失败'}。请稍后重试。`
         );
       }
     } finally {
@@ -685,16 +506,11 @@ export function App() {
     await handleLiveSearch(clean, true);
   };
 
-  const handleRetryPlatform = async (platform: Platform, resetGateFirst = false) => {
+  const handleRetryPlatform = async (platform: Platform, _resetGateFirst = false) => {
     const clean = liveKeyword.trim();
     if (!clean) return;
-    if (!extensionReady) {
-      // 桌面端内置采集不依赖浏览器扩展，直接重搜
-      if ((window as unknown as { plDesktop?: { isDesktop?: boolean } }).plDesktop?.isDesktop) {
-        await handleLiveSearch(clean, true);
-        return;
-      }
-      setLiveExtNotice('未检测到浏览器扩展，请先加载并启用扩展后再重试。');
+    if (!desktopReady) {
+      setLiveExtNotice('请在桌面应用中运行三平台实时搜同款。');
       return;
     }
     const seq = searchSeqRef.current;
@@ -703,48 +519,38 @@ export function App() {
     setLoadingPlatforms((prev) => Array.from(new Set([...prev, platform])));
 
     try {
-      if (resetGateFirst) {
-        const gateKey = platform === 'tmall' ? 'taobao' : platform;
-        if (gateKey === 'jd' || gateKey === 'taobao' || gateKey === 'pdd') {
-          const st = await resetPlatformStatusViaExtension(gateKey);
-          if (st) {
-            setExtPlatformStatus(st.platforms);
-            setPassiveSyncEnabled(st.passiveSyncEnabled);
-            setExtCacheStats(st.cacheStats);
+      const deskRes = await searchViaDesktop(platform, clean).catch(() => ({
+        ok: false as const,
+        error: '桌面采集异常',
+      }));
+      if (searchSeqRef.current !== seq) return;
+
+      if (deskRes.ok && deskRes.result) {
+        const r = deskRes.result;
+        const mappedStatus = (r.status === 'tmall' ? 'ok' : r.status) as PlatformSearchResult['status'];
+        const newResult: PlatformSearchResult = {
+          platform,
+          status: mappedStatus,
+          searchUrl: r.searchUrl,
+          message: r.message,
+          items: filterAndEnrichSearchItems(clean, r.items as never),
+        };
+        setLiveResults((prev) => {
+          const merged = mergePlatformResults(prev, [newResult]);
+          if (merged.some((item) => item.status === 'ok' && item.items.length > 0)) {
+            void api.saveSearchCache({
+              keyword: clean,
+              engine: 'desktop',
+              results: merged,
+              elapsedMs: liveElapsedMs ?? 0,
+            });
           }
-        }
+          return merged;
+        });
+        setLiveCacheInfo(null);
+      } else if (deskRes.error) {
+        setLiveExtNotice(deskRes.error);
       }
-
-      let newResult: PlatformSearchResult | null = null;
-      const extRes = await searchViaExtension(clean, [platform], true);
-      if (extRes.ok && extRes.results[0]) {
-        newResult = extRes.results[0];
-      } else if (
-        extRes.error &&
-        /context invalidated|扩展已重新加载|扩展响应超时/i.test(extRes.error)
-      ) {
-        setLiveExtNotice(
-          '浏览器扩展刚刚更新或重载，当前页面桥接已断开。请点击右侧「刷新页面」恢复扩展连接后再重试。'
-        );
-        return;
-      } else if (extRes.error) {
-        setLiveExtNotice(extRes.error);
-      }
-      if (searchSeqRef.current !== seq || !newResult) return;
-
-      setLiveResults((prev) => {
-        const merged = mergePlatformResults(prev, [newResult!]);
-        if (merged.some((r) => r.status === 'ok' && r.items.length > 0)) {
-          void api.saveSearchCache({
-            keyword: clean,
-            engine: 'extension',
-            results: merged,
-            elapsedMs: liveElapsedMs ?? 0,
-          });
-        }
-        return merged;
-      });
-      setLiveCacheInfo(null);
     } catch (err) {
       if (searchSeqRef.current === seq) {
         setLiveExtNotice(
@@ -771,7 +577,7 @@ export function App() {
         hasSkuLabel?: boolean;
       }>
     ) => {
-      if (!extensionReady || targets.length === 0) return;
+      if (!desktopReady || targets.length === 0) return;
       const freshTargets = targets.filter(
         (t) => Boolean(t.url) && !skuPrefetchInFlightRef.current.has(t.offerId)
       );
@@ -785,7 +591,7 @@ export function App() {
       try {
         for (const target of freshTargets) {
           try {
-            const res = await fetchSkusViaExtension(target.url, { source: 'prefetch' });
+            const res = await fetchSkusViaDesktop(target.url);
             if (res.ok && (res.groups.length > 0 || res.options.length > 0)) {
               const updated = await api.updateOffer(target.offerId, {
                 skuGroups: res.groups,
@@ -809,7 +615,7 @@ export function App() {
         );
       }
     },
-    [extensionReady]
+    [desktopReady]
   );
 
   const handleMergeItems = async ({
@@ -845,8 +651,8 @@ export function App() {
       let skuGroups: OfferSkuGroup[] | undefined;
       let skuOptions: OfferSkuOption[] | undefined;
 
-      if (syncDetail && extensionReady && item.url) {
-        const d = await fetchDetailViaExtension(item.url);
+      if (syncDetail && desktopReady && item.url) {
+        const d = await fetchDetailViaDesktop(item.url);
         if (d.ok) {
           if (d.price && d.price > 0) price = d.price;
           if (d.title) title = d.title;
@@ -871,14 +677,14 @@ export function App() {
         listPrice: price,
         isOfficial: item.isOfficial,
         imageUrl: item.imageUrl,
-        source: 'extension',
+        source: 'desktop',
       });
 
-      if (syncDetail && !extensionReady && item.url) {
+      if (syncDetail && !desktopReady && item.url) {
         offerIdsToSync.push({ offerId: ingested.offer.id, url: item.url });
       }
       if (
-        extensionReady &&
+        desktopReady &&
         item.url &&
         (ingested.offer.skuGroups?.length ?? 0) === 0 &&
         (ingested.offer.skuOptions?.length ?? 0) === 0
@@ -1090,76 +896,7 @@ export function App() {
     setBannerNotice(`已登记「${created.group.name}」并开始物流跟踪。`);
   };
 
-  const formatSyncedGroupSummary = (
-    updatedGroups: Array<{
-      groupName: string;
-      trackingNo?: string;
-      carrierName?: string;
-    }>
-  ) =>
-    updatedGroups
-      .map((u) => {
-        const track = u.trackingNo
-          ? `（${u.carrierName ? `${u.carrierName} ` : ''}${u.trackingNo}）`
-          : '';
-        return `「${u.groupName}」${track}`;
-      })
-      .join('、');
-
-  const handleSyncFromOpenOrderTabs = async () => {
-    if (!extensionReady) {
-      setBannerNotice('未检测到今日买浏览器扩展，请先加载/刷新扩展后再试。');
-      return;
-    }
-    const syncRes = await syncOpenOrderTabsViaExtension();
-    await Promise.all([refreshGroups(selectedIdRef.current), refreshShipments(), refreshAlerts()]);
-    if (selectedIdRef.current) {
-      await loadDetail(selectedIdRef.current, sortByRef.current);
-    }
-    if (!syncRes.ok) {
-      setBannerNotice(syncRes.error || '扫描已打开订单页失败，请先刷新订单页。');
-      return;
-    }
-    if (syncRes.matchedCount > 0) {
-      const summary = formatSyncedGroupSummary(syncRes.updatedGroups);
-      setBannerNotice(
-        `已从已打开的订单/物流页自动同步 ${syncRes.matchedCount} 条包裹${summary ? `（${summary}）` : ''}。`
-      );
-    } else if (syncRes.openOrderTabCount === 0) {
-      setBannerNotice(
-        '未检测到已打开的京东/淘宝/拼多多订单或物流页，请先点击右侧「京东订单 / 淘宝订单 / 拼多多订单」并打开物流详情页。'
-      );
-    } else if (syncRes.sleepingTabCount > 0 && syncRes.scannedTabs === 0) {
-      setBannerNotice(
-        `检测到 ${syncRes.sleepingTabCount} 个订单/物流标签页处于浏览器休眠状态，请先切到「淘宝网 - 物流详情」等订单标签页激活一下，再点「同步已开订单页」。`
-      );
-    } else if (syncRes.sleepingTabCount > 0 && syncRes.scannedTabs > 0) {
-      setBannerNotice(
-        `已扫描 ${syncRes.scannedTabs} 个活跃订单页（另有 ${syncRes.sleepingTabCount} 个订单标签页处于休眠状态未读取），暂未匹配到新的物流进度；请切到「淘宝网 - 物流详情」激活后再同步。`
-      );
-    } else {
-      setBannerNotice(
-        `已扫描 ${syncRes.scannedTabs || syncRes.openOrderTabCount} 个订单页，暂未匹配到账本中的已购商品（请进入具体订单的「查看物流」详情页，或确认商品已标记为已购）。`
-      );
-    }
-  };
-
   const handleRefreshShipmentForGroup = async (groupId: string) => {
-    let extMatchedGroup = false;
-    let extUpdatedGroups: Array<{
-      groupId: string;
-      groupName: string;
-      trackingNo?: string;
-      carrierName?: string;
-    }> = [];
-    if (extensionReady) {
-      const syncRes = await syncOpenOrderTabsViaExtension();
-      if (syncRes.ok && syncRes.matchedCount > 0) {
-        extUpdatedGroups = syncRes.updatedGroups;
-        extMatchedGroup = syncRes.updatedGroups.some((u) => u.groupId === groupId);
-      }
-    }
-
     const res = await api.refreshShipment(groupId);
     if (selectedIdRef.current === groupId) {
       setDetail(res.detail);
@@ -1171,11 +908,6 @@ export function App() {
     ]);
     if (res.alertsCreated.length > 0) {
       setBannerNotice(res.alertsCreated[0].title);
-    } else if (extMatchedGroup) {
-      const summary = formatSyncedGroupSummary(
-        extUpdatedGroups.filter((u) => u.groupId === groupId)
-      );
-      setBannerNotice(`已从浏览器订单/物流页同步最新进度${summary ? `：${summary}` : ''}。`);
     } else if (res.warning) {
       setBannerNotice(res.warning);
     } else {
@@ -1184,13 +916,12 @@ export function App() {
   };
 
   const handleRefreshAllShipments = async () => {
-    let extSyncRes: Awaited<ReturnType<typeof syncOpenOrderTabsViaExtension>> | null = null;
     let desktopSynced = 0;
     let desktopNeedsLogin: string[] = [];
     let desktopNoTarget = false;
 
     // 桌面端：主进程后台打开相关平台订单页采集（仅同步已有已购商品/运单的平台，或已登录平台，避免弹窗打扰）
-    if (isDesktopApp()) {
+    if (desktopReady) {
       const normalizeSyncPlat = (p?: Platform | null): 'jd' | 'taobao' | 'pdd' | null => {
         if (p === 'jd') return 'jd';
         if (p === 'taobao' || p === 'tmall') return 'taobao';
@@ -1233,8 +964,6 @@ export function App() {
           }
         }
       }
-    } else if (extensionReady) {
-      extSyncRes = await syncOpenOrderTabsViaExtension();
     }
 
     const res = await api.refreshAllShipments();
@@ -1284,11 +1013,6 @@ export function App() {
       setBannerNotice(
         `已巡检 ${res.checkedCount} 个在途运单，新增 ${res.alertsCreated.length} 条物流提醒（如：${res.alertsCreated[0].title}）。`
       );
-    } else if (extSyncRes && extSyncRes.ok && extSyncRes.matchedCount > 0) {
-      const summary = formatSyncedGroupSummary(extSyncRes.updatedGroups);
-      setBannerNotice(
-        `已从已打开的订单/物流页同步 ${extSyncRes.matchedCount} 条物流进度${summary ? `（${summary}）` : ''}。`
-      );
     } else if (res.checkedCount === 0) {
       setBannerNotice(
         desktopNoTarget
@@ -1323,6 +1047,38 @@ export function App() {
     setActivePage('ledger');
     setSelectedId(gid);
   };
+  const jumpToGroupWithFilterRef = useRef(jumpToGroupWithFilter);
+  jumpToGroupWithFilterRef.current = jumpToGroupWithFilter;
+
+  const promptLoginAndRetry = (
+    platform: Platform,
+    retryFn: () => Promise<void>,
+    message?: string
+  ) => {
+    const norm = (platform === 'tmall' ? 'taobao' : platform) as 'jd' | 'taobao' | 'pdd';
+    const label = PLATFORM_LABELS[platform] ?? platform;
+    setBannerNotice(message || `${label} 当前页面需要登录后读取，点击右侧按钮完成后自动重试。`);
+    if (norm === 'jd' || norm === 'taobao' || norm === 'pdd') {
+      setBannerAction({
+        label: `登录${label}并重试`,
+        onClick: () => {
+          setBannerAction(null);
+          void (async () => {
+            setBannerNotice(`正在打开${label}登录窗口…`);
+            const r = await openPlatformLogin(norm);
+            if (r.loggedIn) {
+              setBannerNotice(null);
+              await retryFn();
+            } else {
+              setBannerNotice(`已关闭${label}登录窗口，如需继续同步可重试。`);
+            }
+          })();
+        },
+      });
+    } else {
+      setBannerAction(null);
+    }
+  };
 
   const handleUpdateOffer = async (offerId: string, patch: Partial<PlatformOffer>) => {
     const res = await api.updateOffer(offerId, patch);
@@ -1339,8 +1095,9 @@ export function App() {
     const offer = detail.offers.find((o) => o.id === offerId);
     if (!offer || !offer.url) return;
 
-    if (extensionReady) {
-      const ext = await fetchDetailViaExtension(offer.url, true);
+    if (desktopReady) {
+      setBannerAction(null);
+      const ext = await fetchDetailViaDesktop(offer.url);
       if (ext.ok && ext.price && ext.price > 0) {
         const cleanedExtTitle = ext.title ? sanitizeProductTitle(ext.title) : '';
         const nextTitle =
@@ -1375,12 +1132,22 @@ export function App() {
         setDetail(res.detail);
         await refreshGroups(res.detail.group.id);
         await refreshAlerts();
-        setBannerNotice(`已通过浏览器扩展精准刷新 ${PLATFORM_LABELS[offer.platform]} 标价：¥${ext.price}`);
+        setBannerAction(null);
+        setBannerNotice(`已精准刷新 ${PLATFORM_LABELS[offer.platform]} 标价：¥${ext.price}`);
         return;
       }
-      if (ext.priceMasked || ext.fromCooldown || ext.blocked || ext.rateLimited || ext.needsLogin) {
+      if (ext.needsLogin) {
+        promptLoginAndRetry(
+          offer.platform,
+          () => handleRefreshOffer(offerId),
+          ext.error
+        );
+        return;
+      }
+      if (ext.priceMasked || ext.blocked || ext.rateLimited) {
+        setBannerAction(null);
         setBannerNotice(
-          ext.error || `${PLATFORM_LABELS[offer.platform]} 当前处于风控冷却或需登录确认，已暂停自动请求。`
+          ext.error || `${PLATFORM_LABELS[offer.platform]} 当前处于风控冷却或验证状态，请稍后再试。`
         );
         return;
       }
@@ -1410,11 +1177,20 @@ export function App() {
     if (!offer || !offer.url) {
       return { ok: false, error: '该报价暂无商品原链接，可先在「公式试算」补录链接或手动输入型号' };
     }
-    if (!extensionReady) {
-      return { ok: false, error: '需要安装并启用配套 Edge/Chrome 扩展才能读取详情页 SKU 型号' };
+    if (!desktopReady) {
+      return { ok: false, error: '请在今日买桌面端中使用详情页 SKU 型号读取' };
     }
-    const res = await fetchSkusViaExtension(offer.url);
+    const res = await fetchSkusViaDesktop(offer.url);
     if (!res.ok) {
+      if (res.needsLogin) {
+        promptLoginAndRetry(
+          offer.platform,
+          async () => {
+            await handleFetchOfferSkus(offerId);
+          },
+          res.error
+        );
+      }
       return { ok: false, error: res.error || '未能提取到可选型号' };
     }
     if (res.groups.length > 0 || res.options.length > 0) {
@@ -1446,9 +1222,10 @@ export function App() {
     let nextUrl = offer.url;
     let resolvedLabel = payload.label;
     let selNoticeError = '';
+    let selNeedsLogin = false;
 
-    if (extensionReady && offer.url) {
-      const sel = await selectSkuViaExtension({
+    if (desktopReady && offer.url) {
+      const sel = await selectSkuViaDesktop({
         url: offer.url,
         platform: offer.platform,
         label: payload.label,
@@ -1462,8 +1239,9 @@ export function App() {
         }
         if (sel.url) nextUrl = sel.url;
         if (sel.label) resolvedLabel = sel.label;
-      } else if (sel.error) {
-        selNoticeError = sel.error;
+      } else {
+        if (sel.needsLogin) selNeedsLogin = true;
+        if (sel.error) selNoticeError = sel.error;
       }
     }
 
@@ -1493,11 +1271,20 @@ export function App() {
     setDetail(res.detail);
     await refreshGroups(res.detail.group.id);
     await refreshAlerts();
-    setBannerNotice(
-      selNoticeError
-        ? `已保存配置「${resolvedLabel}」（提示：${selNoticeError}）`
-        : `已切换配置「${resolvedLabel}」，最新页面标价 ¥${nextPrice}。`
-    );
+    if (selNeedsLogin) {
+      promptLoginAndRetry(
+        offer.platform,
+        () => handleSelectOfferSku(offerId, payload),
+        `已保存配置「${resolvedLabel}」（需要登录${PLATFORM_LABELS[offer.platform]}才能读取最新型号标价）`
+      );
+    } else {
+      setBannerAction(null);
+      setBannerNotice(
+        selNoticeError
+          ? `已保存配置「${resolvedLabel}」（提示：${selNoticeError}）`
+          : `已切换配置「${resolvedLabel}」，最新页面标价 ¥${nextPrice}。`
+      );
+    }
   };
 
   const handleDeleteOffer = async (offerId: string) => {
@@ -1512,8 +1299,9 @@ export function App() {
     const targetOffers = detail.offers;
     setCheckingPrices(true);
     setBannerNotice(null);
+    setBannerAction(null);
     try {
-      if (extensionReady) {
+      if (desktopReady) {
         const urlOffers = targetOffers.filter(
           (o) => Boolean(o.url && /^https?:\/\//i.test(o.url))
         );
@@ -1524,10 +1312,11 @@ export function App() {
         let checkedCount = 0;
         let updatedCount = 0;
         let skippedCount = 0;
+        let firstLoginPlatform: Platform | null = null;
 
         for (const offer of urlOffers) {
           checkedCount++;
-          const ext = await fetchDetailViaExtension(offer.url, true);
+          const ext = await fetchDetailViaDesktop(offer.url);
           if (ext.ok && ext.price && ext.price > 0) {
             if (Math.abs(ext.price - offer.listPrice) >= 0.01) {
               const cleanedExtTitle = ext.title ? sanitizeProductTitle(ext.title) : '';
@@ -1547,8 +1336,11 @@ export function App() {
                 lastCheckedAt: new Date().toISOString(),
               });
             }
-          } else if (ext.fromCooldown || ext.blocked || ext.rateLimited || ext.needsLogin) {
+          } else if (ext.blocked || ext.rateLimited || ext.needsLogin) {
             skippedCount++;
+            if (ext.needsLogin && !firstLoginPlatform) {
+              firstLoginPlatform = offer.platform;
+            }
           }
         }
 
@@ -1557,11 +1349,16 @@ export function App() {
         }
         await refreshGroups(selectedIdRef.current);
         await refreshAlerts();
-        const skipNote = skippedCount > 0 ? `（跳过 ${skippedCount} 个冷却/需登录渠道）` : '';
-        if (updatedCount > 0) {
-          setBannerNotice(`已通过扩展巡检 ${checkedCount} 个渠道，更新 ${updatedCount} 条报价${skipNote}。`);
+        const skipNote = skippedCount > 0 ? `（跳过 ${skippedCount} 个风控/需登录渠道）` : '';
+        const summaryMsg =
+          updatedCount > 0
+            ? `已巡检 ${checkedCount} 个渠道，更新 ${updatedCount} 条报价${skipNote}。`
+            : `已核对 ${checkedCount} 个渠道，当前价格无变化${skipNote}。`;
+        if (firstLoginPlatform) {
+          promptLoginAndRetry(firstLoginPlatform, handleCheckGroup, summaryMsg);
         } else {
-          setBannerNotice(`已通过扩展核对 ${checkedCount} 个渠道，当前价格无变化${skipNote}。`);
+          setBannerAction(null);
+          setBannerNotice(summaryMsg);
         }
         return;
       }
@@ -1576,7 +1373,7 @@ export function App() {
         setBannerNotice(`已巡检 ${res.checkedCount} 个渠道，更新 ${res.updatedCount} 条报价。`);
       } else if (res.warnings.length > 0) {
         setBannerNotice(
-          `已巡检 ${res.checkedCount} 个渠道：部分页面受登录墙限制，可在加载扩展后点击「立即巡检」或单行「精准刷新」。`
+          `已巡检 ${res.checkedCount} 个渠道：部分页面受登录墙限制，可在桌面端登录后点击「立即巡检」或单行「精准刷新」。`
         );
       } else {
         setBannerNotice(`已核对 ${res.checkedCount} 个渠道，当前价格无变化。`);
@@ -1719,7 +1516,7 @@ export function App() {
       listPrice: item.price,
       isOfficial: item.isOfficial,
       imageUrl: item.imageUrl,
-      source: 'extension',
+      source: 'desktop',
     });
     await refreshGroups(ingested.group.id);
     if (selectedIdRef.current === ingested.group.id) {
@@ -1727,7 +1524,7 @@ export function App() {
     }
     await refreshAlerts();
     if (
-      extensionReady &&
+      desktopReady &&
       item.url &&
       (ingested.offer.skuGroups?.length ?? 0) === 0 &&
       (ingested.offer.skuOptions?.length ?? 0) === 0
@@ -1745,8 +1542,8 @@ export function App() {
 
   const handleBackfillMissingImages = async () => {
     if (backfillingImages) return;
-    if (!extensionReady) {
-      setBannerNotice('请先在左侧「采集通道」安装并启用浏览器扩展，才能自动补抓商品封面图。');
+    if (!desktopReady) {
+      setBannerNotice('请在今日买桌面端中使用自动补抓商品封面图功能。');
       return;
     }
     if (missingImageOffers.length === 0) {
@@ -1760,7 +1557,7 @@ export function App() {
 
     try {
       for (const item of missingImageOffers) {
-        const ext = await fetchDetailViaExtension(item.url, false);
+        const ext = await fetchDetailViaDesktop(item.url);
         if (ext.ok && ext.imageUrl) {
           await api.updateOffer(item.offerId, {
             imageUrl: ext.imageUrl,
@@ -1768,7 +1565,7 @@ export function App() {
             lastCheckedAt: new Date().toISOString(),
           });
           updatedCount++;
-        } else if (ext.fromCooldown || ext.blocked || ext.rateLimited || ext.needsLogin) {
+        } else if (ext.blocked || ext.rateLimited || ext.needsLogin) {
           skippedCount++;
         }
       }
@@ -1843,10 +1640,9 @@ export function App() {
         unreadAlerts={unreadCount}
         inTransitShipments={inTransitShipments}
         stalledShipments={stalledShipments}
-        extensionReady={extensionReady}
-        platformStatus={extPlatformStatus}
         onSelectPage={(page) => {
           setBannerNotice(null);
+          setBannerAction(null);
           setActivePage(page);
         }}
         onToggleCollapse={toggleSidebarCollapsed}
@@ -1886,9 +1682,6 @@ export function App() {
               elapsedMs={liveElapsedMs}
               cacheInfo={liveCacheInfo}
               extNotice={liveExtNotice}
-              extensionReady={extensionReady}
-              platformStatus={extPlatformStatus}
-              passiveSyncEnabled={passiveSyncEnabled}
               groups={groups}
               history={searchHistory}
               recommendations={recommendations}
@@ -1900,29 +1693,11 @@ export function App() {
                 setActivePage('ledger');
                 setSelectedId(gid);
               }}
-              onResetPlatformStatus={async (plat) => {
-                const st = await resetPlatformStatusViaExtension(plat);
-                if (st) {
-                  setExtPlatformStatus(st.platforms);
-                  setPassiveSyncEnabled(st.passiveSyncEnabled);
-                  setExtCacheStats(st.cacheStats);
-                }
-              }}
-              onTogglePassiveSync={async (next) => {
-                const st = await setPassiveSyncViaExtension(next);
-                if (st) {
-                  setExtPlatformStatus(st.platforms);
-                  setPassiveSyncEnabled(st.passiveSyncEnabled);
-                  setExtCacheStats(st.cacheStats);
-                }
-              }}
-              onOpenPlatformTab={async (url) => {
-                const ok = await openForegroundTabViaExtension(url);
-                if (!ok) window.open(url, '_blank', 'noreferrer');
+              onOpenPlatformTab={(url) => {
+                window.open(url, '_blank', 'noreferrer');
               }}
               onLoginAndRetry={handleLoginAndRetry}
               onBack={() => setActivePage('ledger')}
-              onOpenExtensionGuide={() => setActivePage('extension')}
               onMergeItems={handleMergeItems}
             />
           )}
@@ -1933,11 +1708,12 @@ export function App() {
                 groups={groups}
                 selectedId={selectedId}
                 filter={filter}
-                missingImageCount={extensionReady ? missingImageGroupCount : 0}
+                missingImageCount={desktopReady ? missingImageGroupCount : 0}
                 backfillingImages={backfillingImages}
                 onFilterChange={setFilter}
                 onSelect={(id) => {
                   setBannerNotice(null);
+                  setBannerAction(null);
                   setSelectedId(id);
                 }}
                 onCreateGroup={() => {
@@ -2076,9 +1852,8 @@ export function App() {
                         onDeleteShipment={() =>
                           handleDeleteShipmentForGroup(detail.group.id)
                         }
-                        onOpenOrderSyncPage={async (url) => {
-                          const ok = await openForegroundTabViaExtension(url);
-                          if (!ok) window.open(url, '_blank', 'noreferrer');
+                        onOpenOrderSyncPage={(url) => {
+                          window.open(url, '_blank', 'noreferrer');
                         }}
                       />
                     )}
@@ -2098,13 +1873,27 @@ export function App() {
                         }}
                       >
                         <span>{bannerNotice}</span>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost"
-                          onClick={() => setBannerNotice(null)}
-                        >
-                          关闭
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                          {bannerAction && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={bannerAction.onClick}
+                            >
+                              {bannerAction.label}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            onClick={() => {
+                              setBannerNotice(null);
+                              setBannerAction(null);
+                            }}
+                          >
+                            关闭
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -2123,7 +1912,7 @@ export function App() {
                       }
                       offers={detail.offers}
                       sortBy={sortBy}
-                      extensionReady={extensionReady}
+                      desktopReady={desktopReady}
                       prefetchingSkuIds={prefetchingSkuOfferIds}
                       modelFilter={modelFilter}
                       userMemories={userMemories}
@@ -2407,7 +2196,6 @@ export function App() {
               groups={groups}
               shipments={shipments}
               stalledThresholdHours={stalledThresholdHours}
-              extAvailable={extensionReady}
               notice={bannerNotice}
               onDismissNotice={() => setBannerNotice(null)}
               onSelectGroup={jumpToGroupWithFilter}
@@ -2415,54 +2203,10 @@ export function App() {
               onCreatePurchasedWithShipment={handleCreatePurchasedWithShipment}
               onRefreshShipment={handleRefreshShipmentForGroup}
               onRefreshAllShipments={handleRefreshAllShipments}
-              onSyncOpenOrderTabs={handleSyncFromOpenOrderTabs}
               onDeleteShipment={handleDeleteShipmentForGroup}
               onUpdatePurchasedPrice={handleUpdatePurchasedPrice}
-              onOpenOrderPage={async (url) => {
-                const ok = await openForegroundTabViaExtension(url);
-                if (!ok) window.open(url, '_blank', 'noreferrer');
-              }}
-            />
-          )}
-
-          {activePage === 'extension' && (
-            <BookmarkletModal
-              open={activePage === 'extension'}
-              mode="page"
-              extensionReady={extensionReady}
-              platformStatus={extPlatformStatus}
-              passiveSyncEnabled={passiveSyncEnabled}
-              cacheStats={extCacheStats}
-              missingImageCount={missingImageGroupCount}
-              backfillingImages={backfillingImages}
-              onBackfillImages={() => void handleBackfillMissingImages()}
-              onResetPlatformStatus={async (plat) => {
-                const st = await resetPlatformStatusViaExtension(plat);
-                if (st) {
-                  setExtPlatformStatus(st.platforms);
-                  setPassiveSyncEnabled(st.passiveSyncEnabled);
-                  setExtCacheStats(st.cacheStats);
-                }
-              }}
-              onTogglePassiveSync={async (next) => {
-                const st = await setPassiveSyncViaExtension(next);
-                if (st) {
-                  setExtPlatformStatus(st.platforms);
-                  setPassiveSyncEnabled(st.passiveSyncEnabled);
-                  setExtCacheStats(st.cacheStats);
-                }
-              }}
-              onClearCache={async () => {
-                const st = await clearExtCacheViaExtension();
-                if (st) {
-                  setExtPlatformStatus(st.platforms);
-                  setPassiveSyncEnabled(st.passiveSyncEnabled);
-                  setExtCacheStats(st.cacheStats);
-                }
-              }}
-              onOpenPlatformTab={async (url) => {
-                const ok = await openForegroundTabViaExtension(url);
-                if (!ok) window.open(url, '_blank', 'noreferrer');
+              onOpenOrderPage={(url) => {
+                window.open(url, '_blank', 'noreferrer');
               }}
             />
           )}
@@ -2495,7 +2239,7 @@ export function App() {
           await loadDetail(gid, sortBy);
           await refreshAlerts();
           if (
-            extensionReady &&
+            desktopReady &&
             createdOffer?.url &&
             (createdOffer.skuGroups?.length ?? 0) === 0 &&
             (createdOffer.skuOptions?.length ?? 0) === 0

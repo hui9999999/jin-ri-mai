@@ -45,11 +45,12 @@ test('startServer 创建全新嵌套数据目录、默认空账本、返回实�
     assert.equal(groups.status, 200);
     assert.deepEqual((await groups.json()) as { groups: unknown[] }, { groups: [] });
 
-    const pair = await fetch(`http://127.0.0.1:${running.port}/api/auth/token`, {
+    const settingsRes = await fetch(`http://127.0.0.1:${running.port}/api/settings`, {
       headers: { cookie },
     });
-    const tokenPayload = (await pair.json()) as { origin: string };
-    assert.ok(tokenPayload.origin.endsWith(`:${running.port}`));
+    assert.equal(settingsRes.status, 200);
+    const settingsPayload = (await settingsRes.json()) as { settings: { checkIntervalMinutes: number } };
+    assert.equal(typeof settingsPayload.settings.checkIntervalMinutes, 'number');
   } finally {
     await shutdown(running);
     cleanup(tmp);

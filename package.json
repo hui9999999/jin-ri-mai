@@ -1,6 +1,6 @@
 {
   "name": "price-ledger",
-  "version": "1.1.9",
+  "version": "1.2.0",
   "description": "个人商品比价与到手价助手（京东 / 淘宝天猫 / 拼多多）",
   "author": "今日买",
   "type": "module",
@@ -59,8 +59,16 @@
         "to": "client"
       },
       {
-        "from": "extension",
-        "to": "extension"
+        "from": "electron/parsers",
+        "to": "parsers"
+      },
+      {
+        "from": "build/tray.png",
+        "to": "tray.png"
+      },
+      {
+        "from": "build/tray@2x.png",
+        "to": "tray@2x.png"
       }
     ],
     "directories": {

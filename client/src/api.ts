@@ -21,7 +21,6 @@ import type {
   SearchHistoryEntry,
   SearchRecommendation,
   ShipmentRecord,
-  SmzdmDeal,
   UserMemory,
   UserMemoryCategory,
   WatchedOfferIndexItem,
@@ -202,7 +201,7 @@ export const api = {
       latestTrace: string;
       latestTraceAt: string | null;
       traces: LogisticsTraceNode[];
-      source: 'manual' | 'api' | 'extension';
+      source: 'manual' | 'api' | 'desktop' | 'extension';
     }>
   ) =>
     request<{
@@ -264,7 +263,7 @@ export const api = {
 
   saveSearchCache: (payload: {
     keyword: string;
-    engine: 'extension';
+    engine: 'desktop' | 'extension';
     results: unknown[];
     elapsedMs: number;
   }) =>
@@ -297,11 +296,6 @@ export const api = {
   getSearchRecommendations: () =>
     request<{ recommendations: SearchRecommendation[] }>(
       '/api/search/recommendations'
-    ),
-
-  searchSmzdm: (q: string) =>
-    request<{ ok: boolean; items: SmzdmDeal[]; error?: string }>(
-      `/api/search/smzdm?q=${encodeURIComponent(q)}`
     ),
 
   checkGroupPrices: (groupId: string) =>
@@ -614,11 +608,6 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  getBookmarklet: (origin: string) =>
-    request<{ origin: string; code: string }>(
-      `/api/bookmarklet?origin=${encodeURIComponent(origin)}`
-    ),
-
   resetDemo: () =>
     request<{ ok: boolean; groups: GroupSummary[] }>('/api/demo/reset', {
       method: 'POST',
@@ -656,9 +645,6 @@ export const api = {
       body: JSON.stringify({ backup, mode, confirm: CONFIRM }),
     }),
 
-  getExtensionToken: () =>
-    request<{ token: string; origin: string }>('/api/auth/token'),
-
   checkUpdate: (force = false) =>
     request<{
       ok: boolean;
@@ -671,9 +657,4 @@ export const api = {
       checkedAt: string;
       error?: string;
     }>(`/api/updates/check${force ? '?force=1' : ''}`),
-
-  rotateAuthToken: () =>
-    request<{ ok: boolean; error?: string }>('/api/auth/rotate', {
-      method: 'POST',
-    }),
 };

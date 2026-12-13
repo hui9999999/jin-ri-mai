@@ -54,7 +54,7 @@ interface NetPriceMatrixProps {
   statusBadgeText?: string | null;
   offers: EnrichedOffer[];
   sortBy: 'netPrice' | 'unitPrice';
-  extensionReady: boolean;
+  desktopReady: boolean;
   prefetchingSkuIds?: string[];
   modelFilter?: string;
   userMemories?: UserMemory[];
@@ -142,7 +142,7 @@ export function NetPriceMatrix({
   statusBadgeText,
   offers,
   sortBy,
-  extensionReady,
+  desktopReady,
   prefetchingSkuIds = [],
   modelFilter: controlledModelFilter,
   userMemories = [],
@@ -223,7 +223,7 @@ export function NetPriceMatrix({
       !autoFetchedIds[offer.id] &&
       !prefetchingSkuIds.includes(offer.id) &&
       offer.url &&
-      extensionReady &&
+      desktopReady &&
       fetchingSkusId !== offer.id
     ) {
       setAutoFetchedIds((prev) => ({ ...prev, [offer.id]: true }));
@@ -688,13 +688,13 @@ export function NetPriceMatrix({
                                   disabled={
                                     fetchingSkusId === offer.id ||
                                     isPrefetchingSkus ||
-                                    !extensionReady
+                                    !desktopReady
                                   }
                                   onClick={() => void handleFetchSkus(offer)}
                                   title={
-                                    extensionReady
-                                      ? '打开详情页读取所有可选颜色/容量/配置 SKU'
-                                      : '请先安装并启用浏览器扩展'
+                                    desktopReady
+                                      ? '后台打开详情页读取所有可选颜色/容量/配置 SKU'
+                                      : '当前仅支持在桌面端读取可选型号'
                                   }
                                 >
                                   {fetchingSkusId === offer.id || isPrefetchingSkus ? (

@@ -16,7 +16,7 @@ export interface ImportPrefill {
   specQty?: number | null;
   specUnit?: string | null;
   imageUrl?: string;
-  source?: 'manual' | 'bookmarklet' | 'extension' | 'playwright' | 'screenshot' | 'smzdm' | 'url';
+  source?: 'manual' | 'desktop' | 'extension' | 'screenshot' | 'smzdm' | 'url';
 }
 
 interface QuickImportModalProps {
@@ -71,9 +71,6 @@ export function QuickImportModal({
     if (p.targetGroupId) {
       setMode('existing');
       setGroupId(p.targetGroupId);
-    } else if (curGroups.length > 0 && p.source === 'bookmarklet') {
-      setMode('new');
-      setGroupId(curGroups[0].id);
     } else {
       setMode('new');
       setGroupId(curGroups[0]?.id ?? '');

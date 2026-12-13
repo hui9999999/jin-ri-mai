@@ -17,7 +17,6 @@ import {
   type GroupSummary,
   type LiveSearchItem,
   type Platform,
-  type PlatformHealthMap,
   type PlatformSearchResult,
   type SearchHistoryEntry,
   type SearchRecommendation,
@@ -33,22 +32,16 @@ interface LiveSearchViewProps {
   elapsedMs: number | null;
   cacheInfo: { fromCache: boolean; updatedAt: string } | null;
   extNotice: string | null;
-  extensionReady: boolean;
-  platformStatus: PlatformHealthMap | null;
-  passiveSyncEnabled: boolean;
   groups: GroupSummary[];
   history: SearchHistoryEntry[];
   recommendations?: SearchRecommendation[];
   watchedOfferMap?: Map<string, WatchedOfferIndexItem>;
   onSearch: (keyword: string, forceRefresh?: boolean) => void;
   onRetryPlatform: (platform: Platform, resetGateFirst?: boolean) => void;
-  onResetPlatformStatus: (platform: 'jd' | 'taobao' | 'pdd' | 'all') => Promise<void>;
-  onTogglePassiveSync: (enabled: boolean) => Promise<void>;
-  onOpenPlatformTab: (url: string) => Promise<void>;
+  onOpenPlatformTab: (url: string) => void;
   /** 桌面端：弹出平台登录窗口，成功后自动重试该平台 */
   onLoginAndRetry: (platform: Platform) => Promise<void>;
   onBack?: () => void;
-  onOpenExtensionGuide: () => void;
   onQuickAddItem?: (item: LiveSearchItem) => Promise<void>;
   onJumpToGroup?: (groupId: string) => void;
   onMergeItems: (payload: {
@@ -127,12 +120,6 @@ function formatCooldownClock(untilMs: number, nowMs: number): string {
 
 const DEFAULT_VISIBLE_LIMIT = 6;
 
-const DEFAULT_PLATFORM_URLS: Record<'jd' | 'taobao' | 'pdd', string> = {
-  jd: 'https://www.jd.com/',
-  taobao: 'https://www.taobao.com/',
-  pdd: 'https://mobile.yangkeduo.com/',
-};
-
 export function LiveSearchView({
   keyword,
   results,
@@ -141,21 +128,15 @@ export function LiveSearchView({
   elapsedMs,
   cacheInfo,
   extNotice,
-  extensionReady,
-  platformStatus,
-  passiveSyncEnabled,
   groups,
   history,
   recommendations = [],
   watchedOfferMap,
   onSearch,
   onRetryPlatform,
-  onResetPlatformStatus,
-  onTogglePassiveSync,
   onOpenPlatformTab,
   onLoginAndRetry,
   onBack,
-  onOpenExtensionGuide,
   onQuickAddItem,
   onJumpToGroup,
   onMergeItems,
@@ -201,15 +182,7 @@ export function LiveSearchView({
   };
 
   useEffect(() => {
-    const platMax = platformStatus
-      ? Math.max(
-          ...(['jd', 'taobao', 'pdd'] as const).map((k) =>
-            platformStatus[k]?.status === 'cooldown' ? platformStatus[k].cooldownUntil : 0
-          )
-        )
-      : 0;
-    const resMax = results.reduce((m, r) => Math.max(m, r.cooldownUntil ?? 0), 0);
-    const maxCooldownUntil = Math.max(platMax, resMax);
+    const maxCooldownUntil = results.reduce((m, r) => Math.max(m, r.cooldownUntil ?? 0), 0);
     if (maxCooldownUntil <= Date.now()) return;
     setNowTick(Date.now());
     const t = setInterval(() => {
@@ -218,7 +191,7 @@ export function LiveSearchView({
       if (now >= maxCooldownUntil) clearInterval(t);
     }, 1000);
     return () => clearInterval(t);
-  }, [platformStatus, results]);
+  }, [results]);
 
   useEffect(() => {
     if (!searching) {
@@ -418,7 +391,7 @@ export function LiveSearchView({
             </label>
           </div>
 
-          {(history.length > 0 || (!(extensionReady && platformStatus) && keyword)) && (
+          {(history.length > 0 || keyword) && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
               {history.length > 0 && (
                 <>
@@ -439,7 +412,7 @@ export function LiveSearchView({
                   ))}
                 </>
               )}
-              {!(extensionReady && platformStatus) && keyword && (
+              {keyword && (
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
@@ -453,88 +426,6 @@ export function LiveSearchView({
             </div>
           )}
         </div>
-
-        {extensionReady && platformStatus && (
-          <div className="platform-health-bar">
-            <div className="platform-health-left">
-              <span className="platform-health-label">三平台通道状态：</span>
-              {(['jd', 'taobao', 'pdd'] as const).map((platKey) => {
-                const item = platformStatus[platKey];
-                const isCooling =
-                  item?.status === 'cooldown' && item.cooldownUntil > nowTick;
-                const isLogin = item?.status === 'needs_login';
-                const statusClass = isCooling
-                  ? 'cooldown'
-                  : isLogin
-                    ? 'needs_login'
-                    : 'ok';
-                const platName = platKey === 'jd' ? '京东' : platKey === 'taobao' ? '淘宝/天猫' : '拼多多';
-                const openUrl = item?.lastUrl || DEFAULT_PLATFORM_URLS[platKey];
-
-                return (
-                  <div key={platKey} className={`health-chip is-${statusClass}`}>
-                    <span className={`health-dot ${statusClass}`} />
-                    <span>{platName}</span>
-                    <span className="num" style={{ fontWeight: 600 }}>
-                      {isCooling
-                        ? `冷却中 ${formatCooldownClock(item.cooldownUntil, nowTick)}`
-                        : isLogin
-                          ? '需登录'
-                          : '正常'}
-                    </span>
-                    {(isCooling || isLogin) && (
-                      <>
-                        <button
-                          type="button"
-                          className="health-mini-btn"
-                          onClick={() => void onOpenPlatformTab(openUrl)}
-                        >
-                          去平台页
-                        </button>
-                        <button
-                          type="button"
-                          className="health-mini-btn"
-                          onClick={() => void onResetPlatformStatus(platKey)}
-                        >
-                          已恢复
-                        </button>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="platform-health-right">
-              {cacheAgeLabel && !searching && (
-                <span className="pill pill-deal" style={{ fontSize: 11.5 }}>
-                  ⚡ {cacheAgeLabel}
-                </span>
-              )}
-              {keyword && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={searching}
-                  onClick={() => onSearch(keyword, true)}
-                  title="强制重新抓取三平台最新报价；如只需刷新单个平台，请点对应列右上角的「刷新」按钮"
-                >
-                  <RefreshCw size={12} />
-                  {searching ? '并发抓取中...' : results.length > 0 ? '全部刷新' : '重新搜索'}
-                </button>
-              )}
-              <button
-                type="button"
-                className={`btn btn-sm ${passiveSyncEnabled ? 'btn-primary' : ''}`}
-                style={{ fontSize: 12 }}
-                onClick={() => void onTogglePassiveSync(!passiveSyncEnabled)}
-                title="浏览京东/淘宝/拼多多商品详情页时，自动读取已打开页面同步账本价格，0 额外请求"
-              >
-                浏览自动同步：{passiveSyncEnabled ? '开' : '关'}
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {extNotice && (
@@ -559,25 +450,14 @@ export function LiveSearchView({
                 立即刷新页面
               </button>
             ) : (
-              <>
-                {!extensionReady && (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={onOpenExtensionGuide}
-                  >
-                    安装/启用浏览器扩展
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onSearch(keyword, true)}
-                >
-                  <RefreshCw size={13} />
-                  重试
-                </button>
-              </>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onSearch(keyword, true)}
+              >
+                <RefreshCw size={13} />
+                重试
+              </button>
             )}
           </div>
         </div>
@@ -731,15 +611,9 @@ export function LiveSearchView({
             const isExpanded = Boolean(expandedColMap[key]);
             const shownItems = isExpanded ? visible : visible.slice(0, DEFAULT_VISIBLE_LIMIT);
             const extraCount = Math.max(0, visible.length - shownItems.length);
-            const platGateKey = key === 'tmall' ? 'taobao' : key;
-            const platHealthItem =
-              platGateKey === 'jd' || platGateKey === 'taobao' || platGateKey === 'pdd'
-                ? platformStatus?.[platGateKey]
-                : undefined;
             const isColCooling =
               Boolean(col?.fromCooldown) ||
-              Boolean(col?.cooldownUntil && col.cooldownUntil > nowTick) ||
-              Boolean(platHealthItem?.status === 'cooldown' && platHealthItem.cooldownUntil > nowTick);
+              Boolean(col?.cooldownUntil && col.cooldownUntil > nowTick);
 
             return (
               <div key={key} className="platform-col">
@@ -794,29 +668,17 @@ export function LiveSearchView({
                         刷新
                       </button>
                     )}
-                    {col?.searchUrl &&
-                      (extensionReady ? (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ padding: '3px 8px', fontSize: 11.5 }}
-                          onClick={() => void onOpenPlatformTab(col.searchUrl)}
-                        >
-                          去平台页
-                          <ExternalLink size={11} />
-                        </button>
-                      ) : (
-                        <a
-                          href={col.searchUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="btn btn-sm"
-                          style={{ padding: '3px 8px', fontSize: 11.5 }}
-                        >
-                          去平台页
-                          <ExternalLink size={11} />
-                        </a>
-                      ))}
+                    {col?.searchUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ padding: '3px 8px', fontSize: 11.5 }}
+                        onClick={() => void onOpenPlatformTab(col.searchUrl)}
+                      >
+                        去平台页
+                        <ExternalLink size={11} />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -880,27 +742,16 @@ export function LiveSearchView({
                               登录{label}后自动重试
                             </button>
                           ) : (
-                            col.searchUrl &&
-                            (extensionReady ? (
+                            col.searchUrl && (
                               <button
                                 type="button"
                                 className="btn btn-primary btn-sm"
                                 onClick={() => void onOpenPlatformTab(col.searchUrl)}
                               >
-                                打开前台页面处理
+                                {col.message?.includes('访问频控') ? '去平台页确认' : '去平台页登录/验证'}
                                 <ExternalLink size={12} />
                               </button>
-                            ) : (
-                              <a
-                                href={col.searchUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="btn btn-primary btn-sm"
-                              >
-                                {col.message?.includes('访问频控') ? '去平台页确认' : '前往完成登录/验证'}
-                                <ExternalLink size={12} />
-                              </a>
-                            ))
+                            )
                           )}
                           <button
                             type="button"
@@ -911,11 +762,6 @@ export function LiveSearchView({
                             {isCoolingDown ? `确认已恢复并重试${label}` : `重试${label}`}
                           </button>
                         </div>
-                        {extensionReady && col.searchUrl && (
-                          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                            提示：在前台页正常刷出商品后会自动同步回此处，无需再点重试。
-                          </div>
-                        )}
                       </div>
                     );
                   })()

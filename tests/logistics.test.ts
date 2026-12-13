@@ -528,8 +528,8 @@ test('POST /api/passive-logistics-sync matches wuliu.taobao.com detail page to t
   }
 });
 
-test('extension/orderSync.js extracts trackingNo, carrierName, traces, and isDetailPage from wuliu.taobao.com', () => {
-  const orderSyncCode = fs.readFileSync(path.resolve('extension/orderSync.js'), 'utf8');
+test('electron/parsers/orderSync.js extracts trackingNo, carrierName, traces, and isDetailPage from wuliu.taobao.com', () => {
+  const orderSyncCode = fs.readFileSync(path.resolve('electron/parsers/orderSync.js'), 'utf8');
   const rawBodyText = [
     '物流详情',
     '订单编号：22334455667788',

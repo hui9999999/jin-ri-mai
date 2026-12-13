@@ -30,10 +30,8 @@ export interface ProductGroup {
 
 export type OfferSource =
   | 'manual'
-  | 'bookmarklet'
+  | 'desktop'
   | 'extension'
-  | 'playwright'
-  | 'passive'
   | 'screenshot'
   | 'smzdm'
   | 'url'
@@ -203,7 +201,7 @@ export interface ShipmentRecord {
   latestTrace: string;
   latestTraceAt: string | null;
   traces: LogisticsTraceNode[];
-  source: 'manual' | 'api' | 'extension';
+  source: 'manual' | 'api' | 'desktop' | 'extension';
   stalledHours: number | null;
   lastCheckedAt: string | null;
   createdAt: string;
@@ -381,6 +379,8 @@ export interface AppSettings {
   logisticsStalledHours: number;
   userCity: string;
   enableWeatherContext: boolean;
+  minimizeToTray: boolean;
+  desktopNotifications: boolean;
 }
 
 export interface LlmProviderPreset {
@@ -539,7 +539,7 @@ export type PlatformHealthMap = Record<'jd' | 'taobao' | 'pdd', PlatformHealthIt
 
 export interface SearchCacheEntry {
   keyword: string;
-  engine: 'extension' | 'playwright';
+  engine: 'desktop' | 'extension';
   results: PlatformSearchResult[];
   elapsedMs: number;
   updatedAt: string;

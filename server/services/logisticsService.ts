@@ -5,6 +5,10 @@ import {
   getKdniaoShipperCode,
   guessCarrierFromTrackingNo,
   inferLogisticsStatusFromText,
+  isDetailOrderUrl,
+  isSamePlatformFamily,
+  matchOrderToGroup,
+  type OrderMatchCandidate,
 } from '../../shared/logistics.js';
 import { evaluatePriceProtection } from '../../shared/priceProtect.js';
 import { enrichAndRankOffers } from '../../shared/pricing.js';
@@ -14,6 +18,7 @@ import type {
   AppSettings,
   LogisticsStatus,
   LogisticsTraceNode,
+  Platform,
   ProductGroup,
   ShipmentRecord,
 } from '../../shared/types.js';
@@ -273,7 +278,7 @@ export async function queryCourierTracking(params: {
   return {
     ok: false,
     error:
-      '未配置快递 API Key 且公共接口受限；可在「系统设置」配置快递100/快递鸟 Key，或点「去平台订单页同步」用扩展自动读取物流。',
+      '未配置快递 API Key 且公共接口受限；可在「系统设置」配置快递100/快递鸟 Key，或点「一键刷新全部在途物流」从订单页自动同步。',
   };
 }
 
@@ -366,4 +371,163 @@ export async function syncGroupShipmentAndNotify(
 
   const alertsCreated = await dispatchLogisticsAlerts(db, group, prev, latest);
   return { shipment: latest, updated, alertsCreated, warning };
+}
+
+export interface CollectedOrderInput {
+  productTitle?: string;
+  orderId?: string;
+  trackingNo?: string;
+  carrierName?: string;
+  statusText?: string;
+  latestTrace?: string;
+  orderUrl?: string;
+  itemUrls?: string[];
+  traces?: Array<{ time: string; context: string; location?: string }>;
+  latestTraceAt?: string;
+  isDetailPage?: boolean;
+}
+
+/**
+ * 将桌面端从电商订单页采集到的订单批量匹配到已购/关注的商品组并更新物流状态。
+ */
+export async function applyCollectedOrders(
+  db: PriceLedgerDB,
+  platform: Platform,
+  orders: CollectedOrderInput[]
+): Promise<{
+  matchedCount: number;
+  updatedGroups: Array<{
+    groupId: string;
+    groupName: string;
+    trackingNo: string;
+    carrierName: string;
+    status: string;
+  }>;
+  alertsCreated: AlertRecord[];
+}> {
+  const groups = db.listGroupsRaw();
+  const allShipments = db.listAllShipments();
+  const shipmentByGroupId = new Map(allShipments.map((s) => [s.groupId, s]));
+
+  const candidates: OrderMatchCandidate[] = groups
+    .filter((g) => g.status !== 'archived')
+    .map((g) => {
+      const offers = db.listOffersByGroup(g.id);
+      const ship = shipmentByGroupId.get(g.id);
+      return {
+        id: g.id,
+        name: g.name,
+        status: g.status,
+        purchasedPlatform: g.purchasedPlatform,
+        offerTitles: offers.map((o) => o.title).filter(Boolean),
+        offerCanonicalKeys: offers.map((o) => o.canonicalKey).filter(Boolean),
+        existingOrderId: ship?.orderId || undefined,
+        existingTrackingNo: ship?.trackingNo || undefined,
+      };
+    });
+
+  const updatedGroups: Array<{
+    groupId: string;
+    groupName: string;
+    trackingNo: string;
+    carrierName: string;
+    status: string;
+  }> = [];
+  const alertsCreated: AlertRecord[] = [];
+  const seenGroupIds = new Set<string>();
+
+  for (const order of orders) {
+    const hasProductTitle = Boolean(order.productTitle?.trim());
+    const hasTrackingNo = Boolean(order.trackingNo?.trim());
+    const hasOrderId = Boolean(order.orderId?.trim());
+    const hasItemUrls = Array.isArray(order.itemUrls) && order.itemUrls.some((u) => Boolean(u.trim()));
+    if (!hasProductTitle && !hasTrackingNo && !hasOrderId && !hasItemUrls) {
+      continue;
+    }
+
+    const matchedGroupId = matchOrderToGroup(order, platform, candidates);
+    if (!matchedGroupId || seenGroupIds.has(matchedGroupId)) continue;
+    const group = db.getGroupById(matchedGroupId);
+    if (!group) continue;
+    seenGroupIds.add(matchedGroupId);
+
+    const existing = db.getShipmentByGroupId(group.id);
+    const nextTrackingNo = order.trackingNo?.trim() || existing?.trackingNo || '';
+    const combinedText = `${order.statusText || ''} ${order.latestTrace || ''} ${
+      order.traces?.[0]?.context || ''
+    }`.trim();
+    const nextStatus = inferLogisticsStatusFromText(
+      combinedText,
+      existing?.status ?? (nextTrackingNo ? 'in_transit' : 'pending_ship')
+    );
+
+    const incomingTraces = (order.traces ?? [])
+      .map((t) => ({
+        time: t.time.trim(),
+        context: t.context.trim(),
+        ...(t.location?.trim() ? { location: t.location.trim() } : {}),
+      }))
+      .filter((t) => t.context.length > 0);
+    const nextTraces = incomingTraces.length > 0 ? incomingTraces : (existing?.traces ?? []);
+
+    let nextTrace = existing?.latestTrace || order.statusText?.trim() || '';
+    if (incomingTraces.length > 0) {
+      nextTrace = incomingTraces[0].context;
+    } else if (
+      order.latestTrace?.trim() &&
+      (!(existing?.traces && existing.traces.length > 0) || Boolean(order.trackingNo?.trim()))
+    ) {
+      nextTrace = order.latestTrace.trim();
+    }
+
+    const rawTraceTime = (order.latestTraceAt || incomingTraces[0]?.time || '').trim();
+    const nextTraceAt =
+      normalizeTraceTime(rawTraceTime) ??
+      (nextTrace !== existing?.latestTrace && nextTrace
+        ? new Date().toISOString()
+        : (existing?.latestTraceAt ?? null));
+
+    const incomingOrderUrl = order.orderUrl?.trim() || '';
+    const existingOrderUrl = existing?.orderUrl?.trim() || '';
+    const nextOrderUrl =
+      existingOrderUrl && isDetailOrderUrl(existingOrderUrl) && !isDetailOrderUrl(incomingOrderUrl)
+        ? existingOrderUrl
+        : incomingOrderUrl || existingOrderUrl;
+
+    let resolvedPlatform = platform || existing?.platform || group.purchasedPlatform || 'other';
+    const preferredFamilySource = existing?.platform || group.purchasedPlatform;
+    if (preferredFamilySource && isSamePlatformFamily(preferredFamilySource, platform)) {
+      resolvedPlatform = preferredFamilySource;
+    }
+
+    const { prev, shipment } = db.upsertShipment(group.id, {
+      platform: resolvedPlatform,
+      orderId: order.orderId?.trim() || existing?.orderId || '',
+      trackingNo: nextTrackingNo,
+      carrierName: order.carrierName?.trim() || existing?.carrierName || '',
+      orderUrl: nextOrderUrl,
+      status: nextStatus,
+      latestTrace: nextTrace,
+      latestTraceAt: nextTraceAt,
+      traces: nextTraces,
+      source: 'desktop',
+      lastCheckedAt: new Date().toISOString(),
+    });
+
+    const alerts = await dispatchLogisticsAlerts(db, group, prev, shipment);
+    alertsCreated.push(...alerts);
+    updatedGroups.push({
+      groupId: group.id,
+      groupName: group.name,
+      trackingNo: shipment.trackingNo,
+      carrierName: shipment.carrierName,
+      status: shipment.status,
+    });
+  }
+
+  return {
+    matchedCount: updatedGroups.length,
+    updatedGroups,
+    alertsCreated,
+  };
 }

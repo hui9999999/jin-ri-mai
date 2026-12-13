@@ -167,7 +167,7 @@ export function WatchlistRail({
                 className="btn btn-sm"
                 disabled={backfillingImages}
                 onClick={onBackfillImages}
-                title={`有 ${missingImageCount} 个商品缺封面图，点击用扩展温和节流补抓`}
+                title={`有 ${missingImageCount} 个商品缺封面图，点击温和节流补抓`}
                 style={{ padding: '4px 7px', fontSize: 11.5 }}
               >
                 {backfillingImages ? (

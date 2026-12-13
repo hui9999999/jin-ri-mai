@@ -1,23 +1,8 @@
-import { useEffect, useState } from 'react';
-import {
-  CheckCircle2,
-  ExternalLink,
-  FolderOpen,
-  MapPin,
-  Puzzle,
-  Sparkles,
-} from 'lucide-react';
+import { useState } from 'react';
+import { CheckCircle2, MapPin, Sparkles } from 'lucide-react';
 import { api } from '../api';
-import { authorizeExtension, detectExtension } from '../extBridge';
 
 const ONBOARD_KEY = 'pl_onboarded_v1';
-/** 阶段 3 上架后替换为真实的 Edge 加载项商店详情页 */
-const EDGE_STORE_URL = 'https://microsoftedge.microsoft.com/addons/';
-
-interface DesktopBridge {
-  isDesktop?: boolean;
-  openExtensionFolder?: () => Promise<{ ok: boolean; path?: string; error?: string }>;
-}
 
 interface OnboardingProps {
   onFinished?: () => void;
@@ -29,7 +14,6 @@ const LOGO_DATA_URL = `data:image/svg+xml;utf8,${encodeURIComponent(LOGO_SVG)}`;
 
 const STEPS = [
   { label: '常驻城市', icon: MapPin },
-  { label: '浏览器扩展', icon: Puzzle },
   { label: 'AI 选购助手', icon: Sparkles },
 ];
 
@@ -38,16 +22,8 @@ export function Onboarding({ onFinished }: OnboardingProps) {
   const [step, setStep] = useState(0);
   const [city, setCity] = useState('');
   const [apiKey, setApiKey] = useState('');
-  const [extReady, setExtReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
-
-  const desktop = (window as unknown as { plDesktop?: DesktopBridge }).plDesktop;
-
-  useEffect(() => {
-    if (!open) return;
-    void detectExtension().then(setExtReady);
-  }, [open]);
 
   if (!open) return null;
 
@@ -59,7 +35,7 @@ export function Onboarding({ onFinished }: OnboardingProps) {
 
   const next = () => {
     setMsg('');
-    setStep((s) => Math.min(2, s + 1));
+    setStep((s) => Math.min(1, s + 1));
   };
 
   const handleDetectCity = async () => {
@@ -84,35 +60,6 @@ export function Onboarding({ onFinished }: OnboardingProps) {
       next();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : '保存城市失败');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleOpenFolder = async () => {
-    setMsg('');
-    if (!desktop?.openExtensionFolder) {
-      setMsg('请在桌面版中使用此按钮；纯网页模式请手动打开应用目录下的 extension 文件夹');
-      return;
-    }
-    const res = await desktop.openExtensionFolder();
-    setMsg(res.ok ? '已打开离线扩展目录：在扩展管理页选择「加载已解压的扩展程序」即可' : `打开失败：${res.error || '未知错误'}`);
-  };
-
-  const handleAuthorize = async () => {
-    setBusy(true);
-    setMsg('');
-    try {
-      const { token, origin } = await api.getExtensionToken();
-      if (!token) {
-        setMsg('当前为测试模式，无需授权扩展');
-        return;
-      }
-      const res = await authorizeExtension({ token, origin });
-      setMsg(res.ok ? `扩展已授权（服务地址 ${origin}）` : `授权失败：${res.error || '请确认扩展已安装启用后刷新页面重试'}`);
-      if (res.ok) setExtReady(true);
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : '授权失败');
     } finally {
       setBusy(false);
     }
@@ -160,7 +107,7 @@ export function Onboarding({ onFinished }: OnboardingProps) {
           <h2 style={{ margin: 0, fontSize: 18, color: 'var(--ink-primary)' }}>欢迎使用今日买</h2>
         </div>
         <p style={{ margin: '6px 0 18px', fontSize: 13, color: 'var(--ink-muted)' }}>
-          3 步完成设置，全程数据只留在本机。
+          2 步完成设置，全程数据只留在本机。
         </p>
 
         <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
@@ -217,33 +164,6 @@ export function Onboarding({ onFinished }: OnboardingProps) {
         {step === 1 && (
           <div>
             <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-              安装浏览器扩展（推荐）
-            </label>
-            <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.6 }}>
-              扩展复用你日常浏览器的登录态，用于三平台搜同款、刷新报价与同步订单物流。
-              不装也能手动录入比价与盯盘。
-              <br />
-              当前状态：<strong style={{ color: extReady ? 'var(--accent-deal)' : 'var(--ink-secondary)' }}>
-                {extReady ? '已检测到扩展' : '尚未检测到扩展'}
-              </strong>
-            </p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <a className="btn btn-sm" href={EDGE_STORE_URL} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
-                <ExternalLink size={14} /> 前往 Edge 加载项商店
-              </a>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => void handleOpenFolder()}>
-                <FolderOpen size={14} /> 打开离线扩展文件夹
-              </button>
-              <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void handleAuthorize()}>
-                一键授权连接
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div>
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
               填写 AI Key（可选）
             </label>
             <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.6 }}>
@@ -281,8 +201,7 @@ export function Onboarding({ onFinished }: OnboardingProps) {
                 下一步
               </button>
             )}
-            {step === 1 && <button type="button" className="btn btn-sm" onClick={next}>下一步</button>}
-            {step === 2 && (
+            {step === 1 && (
               <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleFinishWithKey()}>
                 开始使用
               </button>

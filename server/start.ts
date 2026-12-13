@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import type express from 'express';
+import type { AlertRecord, AppSettings } from '../shared/types.js';
 import { PriceLedgerDB } from './db.js';
 import { createApp, type AppOptions } from './index.js';
-import { startMonitorScheduler } from './services/monitor.js';
+import { resolveSecurity } from './security.js';
+import { createMonitorScheduler, type MonitorHooks } from './services/monitor.js';
+import { registerDesktopAlertListener } from './services/notifier.js';
 
 const DEFAULT_PORT = 3456;
 const DEFAULT_DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -23,6 +26,10 @@ export interface StartServerOptions {
   maxPortTries?: number;
   /** undefined=自动生成/读取 token；null=禁用安全（仅测试）；string=固定 token */
   authToken?: string | null;
+  /** 桌面端后台采集钩子：注入给定时巡检调度器使用 */
+  monitorHooks?: MonitorHooks;
+  /** 桌面端提醒弹窗回调 */
+  onAlertCreated?: (alert: AlertRecord, settings: AppSettings) => void;
 }
 
 export interface RunningServer {
@@ -30,6 +37,8 @@ export interface RunningServer {
   app: express.Express;
   server: http.Server;
   db: PriceLedgerDB;
+  authToken: string;
+  triggerMonitorNow: () => Promise<void>;
   /** 干净关闭：停调度器 → 关连接（含空闲 keep-alive）→ 关库；不调用 process.exit */
   stop: () => Promise<void>;
 }
@@ -92,8 +101,16 @@ export async function startServer(
 
   try {
     if (!opts.skipSeed) db.seedIfEmpty();
-    stopScheduler = startMonitorScheduler(db);
+    registerDesktopAlertListener(opts.onAlertCreated ?? null);
+    const scheduler = createMonitorScheduler(db, opts.monitorHooks);
+    stopScheduler = scheduler.stop;
     bound = await bindServer(startPort, maxTries);
+
+    const sec = resolveSecurity({
+      port: bound.port,
+      dataDir,
+      authToken: opts.authToken,
+    });
 
     // createApp 内部会自行 resolveSecurity(options)，此处不再重复解析，
     // 避免把 sec.token（测试模式下为空串）传回去导致 enabled=true 且空 token。
@@ -112,6 +129,7 @@ export async function startServer(
     const stop = async (): Promise<void> => {
       if (stopped) return;
       stopped = true;
+      registerDesktopAlertListener(null);
       stopScheduler?.();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -120,8 +138,17 @@ export async function startServer(
       db.close();
     };
 
-    return { port: bound.port, app, server, db, stop };
+    return {
+      port: bound.port,
+      app,
+      server,
+      db,
+      authToken: sec.enabled ? sec.token : '',
+      triggerMonitorNow: scheduler.runNow,
+      stop,
+    };
   } catch (err) {
+    registerDesktopAlertListener(null);
     stopScheduler?.();
     if (bound) {
       bound.server.removeAllListeners('request');

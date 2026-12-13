@@ -29,7 +29,6 @@ interface LogisticsCenterViewProps {
   groups: GroupSummary[];
   shipments: ShipmentRecord[];
   stalledThresholdHours: number;
-  extAvailable?: boolean;
   notice?: string | null;
   onDismissNotice?: () => void;
   onSelectGroup: (groupId: string) => void;
@@ -58,7 +57,6 @@ interface LogisticsCenterViewProps {
   }) => Promise<void>;
   onRefreshShipment: (groupId: string) => Promise<void>;
   onRefreshAllShipments: () => Promise<void>;
-  onSyncOpenOrderTabs?: () => Promise<void>;
   onDeleteShipment: (groupId: string) => Promise<void>;
   onUpdatePurchasedPrice: (groupId: string, price: number | null) => Promise<void>;
   onOpenOrderPage: (url: string) => void;
@@ -83,7 +81,6 @@ export function LogisticsCenterView({
   groups,
   shipments,
   stalledThresholdHours,
-  extAvailable,
   notice,
   onDismissNotice,
   onSelectGroup,
@@ -91,14 +88,12 @@ export function LogisticsCenterView({
   onCreatePurchasedWithShipment,
   onRefreshShipment,
   onRefreshAllShipments,
-  onSyncOpenOrderTabs,
   onDeleteShipment,
   onUpdatePurchasedPrice,
   onOpenOrderPage,
 }: LogisticsCenterViewProps) {
   const [filter, setFilter] = useState<CenterFilter>('all');
   const [refreshingAll, setRefreshingAll] = useState(false);
-  const [syncingOrderTabs, setSyncingOrderTabs] = useState(false);
   const [refreshingGroupId, setRefreshingGroupId] = useState<string | null>(null);
   const [expandedTraceMap, setExpandedTraceMap] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -459,30 +454,7 @@ export function LogisticsCenterView({
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>订单页自动同步：</span>
-              {onSyncOpenOrderTabs && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={syncingOrderTabs || !extAvailable}
-                  title={
-                    extAvailable
-                      ? '扫描浏览器里已打开的京东/淘宝/拼多多订单与物流详情标签页，自动抓取快递单号与轨迹'
-                      : '需启用今日买浏览器扩展才能扫描已打开的订单页'
-                  }
-                  onClick={async () => {
-                    setSyncingOrderTabs(true);
-                    try {
-                      await onSyncOpenOrderTabs();
-                    } finally {
-                      setSyncingOrderTabs(false);
-                    }
-                  }}
-                >
-                  <RefreshCw size={12} className={syncingOrderTabs ? 'spin' : undefined} />
-                  {syncingOrderTabs ? '扫描同步中…' : '同步已开订单页'}
-                </button>
-              )}
+              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>订单页直达：</span>
               <button
                 type="button"
                 className="btn btn-sm"
@@ -793,14 +765,14 @@ export function LogisticsCenterView({
                                     {shipment.trackingNo ? ` · ${shipment.trackingNo}` : ''}
                                   </span>
                                 )}
-                                {shipment.source === 'extension' && (
+                                {(shipment.source === 'desktop' || shipment.source === 'extension') && (
                                   <span className="pill pill-neutral" style={{ fontSize: 11, padding: '1px 6px' }}>
                                     自动同步
                                   </span>
                                 )}
                                 {!shipment.trackingNo && (
                                   <span style={{ color: 'var(--ink-muted)' }}>
-                                    暂未获取到单号 · 点右侧「去订单页」打开物流详情将自动回填，或点「编辑单号」手动录入
+                                    暂未获取到单号 · 点上方「一键刷新全部在途物流」自动采集，或点「编辑单号」手动录入
                                   </span>
                                 )}
                                 {shipment.trackingNo && (
@@ -825,7 +797,7 @@ export function LogisticsCenterView({
                               </>
                             ) : (
                               <span style={{ color: 'var(--ink-muted)' }}>
-                                暂未获取到单号 · 点右侧「去订单页」打开物流详情将自动回填，或点「填写单号」手动录入
+                                暂未获取到单号 · 点上方「一键刷新全部在途物流」自动采集，或点「填写单号」手动录入
                               </span>
                             )}
                           </div>
@@ -833,24 +805,6 @@ export function LogisticsCenterView({
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
-                        {!shipment?.trackingNo && extAvailable && onSyncOpenOrderTabs && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={syncingOrderTabs}
-                            onClick={async () => {
-                              setSyncingOrderTabs(true);
-                              try {
-                                await onSyncOpenOrderTabs();
-                              } finally {
-                                setSyncingOrderTabs(false);
-                              }
-                            }}
-                          >
-                            <RefreshCw size={12} className={syncingOrderTabs ? 'spin' : undefined} />
-                            抓取单号
-                          </button>
-                        )}
                         {shipment?.trackingNo && (
                           <button
                             type="button"

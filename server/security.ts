@@ -8,7 +8,7 @@ import cors from 'cors';
 
 /** 本地鉴权 Cookie 名（HttpOnly + SameSite=Strict，同源网页无感携带） */
 export const AUTH_COOKIE = 'pl_auth';
-/** 扩展 / 桌面端使用的显式凭证 header */
+/** 本地桌面端 / 内部子窗口使用的显式凭证 header */
 export const AUTH_HEADER = 'x-pl-token';
 /** 设置接口返回的密钥占位符；前端未编辑时不得回写 */
 export const MASKED_SECRET = '********';
@@ -38,7 +38,7 @@ function defaultDataDir(): string {
   return path.resolve(process.cwd(), 'data');
 }
 
-/** 首次启动生成随机 token 并落盘；后续启动复用，避免每次重启都要重新授权扩展 */
+/** 首次启动生成随机 token 并落盘；后续启动复用 */
 export function getOrCreateAuthToken(dataDir: string = defaultDataDir()): string {
   const file = path.join(dataDir, 'auth-token');
   try {
@@ -50,14 +50,6 @@ export function getOrCreateAuthToken(dataDir: string = defaultDataDir()): string
   const token = crypto.randomBytes(32).toString('hex');
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(file, token, { mode: 0o600 });
-  return token;
-}
-
-/** 轮换 token（设置页「重新授权」时调用，扩展需重新一键授权） */
-export function rotateAuthToken(dataDir: string = defaultDataDir()): string {
-  const token = crypto.randomBytes(32).toString('hex');
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(path.join(dataDir, 'auth-token'), token, { mode: 0o600 });
   return token;
 }
 
@@ -107,10 +99,8 @@ export function defaultOrigins(ports: number[]): string[] {
   return origins;
 }
 
-/** 扩展 origin 单独放行：它必须靠 X-PL-Token 鉴权，Cookie 对它不生效 */
 export function isAllowedOrigin(origin: string, allowedOrigins: string[]): boolean {
-  if (allowedOrigins.includes(origin)) return true;
-  return origin.startsWith('chrome-extension://');
+  return allowedOrigins.includes(origin);
 }
 
 export function isAllowedHost(host: string | undefined): boolean {

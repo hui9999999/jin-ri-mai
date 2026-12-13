@@ -66,10 +66,10 @@ const LOGGED_OUT_PAGE_MARKERS: Record<'jd' | 'taobao' | 'pdd', RegExp> = {
 
 let extractorSource: string | null = null;
 
-/** 读取随包解析脚本源码（打包态在 resources/extension/parsers/） */
-export function loadExtractorSource(extensionDir: string): string {
+/** 读取随包解析脚本源码（打包态在 resources/parsers/） */
+export function loadExtractorSource(parsersDir: string): string {
   if (extractorSource) return extractorSource;
-  const file = path.join(extensionDir, 'parsers', 'extractors.js');
+  const file = path.join(parsersDir, 'extractors.js');
   extractorSource = fs.readFileSync(file, 'utf8');
   return extractorSource;
 }
@@ -87,7 +87,7 @@ export function commerceSession() {
 }
 
 export interface BackgroundSearchOptions {
-  extensionDir: string;
+  parsersDir: string;
   timeoutMs?: number;
   maxAttempts?: number;
 }
@@ -111,7 +111,7 @@ export async function searchInBackgroundWindow(
   url: string,
   opts: BackgroundSearchOptions
 ): Promise<BackgroundSearchResult> {
-  const source = loadExtractorSource(opts.extensionDir);
+  const source = loadExtractorSource(opts.parsersDir);
   const maxAttempts = opts.maxAttempts ?? (platform === 'jd' ? 4 : 3);
 
   const win = new BrowserWindow({
@@ -411,6 +411,227 @@ export async function openPlatformLogin(
   });
 }
 
+/** 根据商品链接识别所属平台（用于登录引导和后台巡检门控） */
+export function detectCommercePlatformFromUrl(
+  rawUrl: string
+): 'jd' | 'taobao' | 'pdd' | null {
+  try {
+    const h = new URL(rawUrl).hostname.toLowerCase();
+    if (h.includes('jd.com') || h.includes('jd.hk') || h === '3.cn') return 'jd';
+    if (h.includes('taobao.com') || h.includes('tmall.com') || h.includes('tmall.hk')) {
+      return 'taobao';
+    }
+    if (h.includes('yangkeduo.com') || h.includes('pinduoduo.com')) return 'pdd';
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+/** 串行队列：详情页 / SKU 后台提取同一时刻最多运行 1 个隐藏窗口，避免并发吃内存和触发风控 */
+let extractorQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueExtractor<T>(task: () => Promise<T>): Promise<T> {
+  const next = extractorQueue.then(task, task);
+  extractorQueue = next.catch(() => {});
+  return next;
+}
+
+async function loadUrlWithTimeout(
+  win: BrowserWindow,
+  url: string,
+  timeoutMs = 15_000
+): Promise<void> {
+  let timer: NodeJS.Timeout | null = null;
+  try {
+    await Promise.race([
+      win.loadURL(url),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`页面加载超时（${Math.round(timeoutMs / 1000)}s）`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function executeJsWithTimeout<T>(
+  win: BrowserWindow,
+  code: string,
+  timeoutMs = 12_000
+): Promise<T> {
+  let timer: NodeJS.Timeout | null = null;
+  try {
+    return await Promise.race([
+      win.webContents.executeJavaScript(code, true) as Promise<T>,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`脚本执行超时（${Math.round(timeoutMs / 1000)}s）`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** 在隐藏窗口里加载商品详情页并执行指定提取脚本（串行排队 + 超时保护） */
+async function runExtractorOnUrl<T>(
+  url: string,
+  parsersDir: string,
+  scriptCall: string,
+  fallbackError: T
+): Promise<T> {
+  return enqueueExtractor(async () => {
+    const source = loadExtractorSource(parsersDir);
+    const detectedPlatform = detectCommercePlatformFromUrl(url) ?? undefined;
+    const win = new BrowserWindow({
+      show: false,
+      width: 1280,
+      height: 900,
+      webPreferences: {
+        offscreen: true,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        partition: PARTITION,
+      },
+    });
+    try {
+      try {
+        await loadUrlWithTimeout(win, url, 15_000);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/ERR_ABORTED|ERR_FAILED|ERR_EMPTY_RESPONSE/i.test(msg)) {
+          return {
+            ...(fallbackError as object),
+            platform: detectedPlatform,
+            error: msg,
+          } as T;
+        }
+      }
+      const isPdd = /yangkeduo\.com|pinduoduo\.com/i.test(url);
+      await new Promise((r) => setTimeout(r, isPdd ? 2400 : 1800));
+      const settled = win.webContents.getURL();
+      if (settled) {
+        try {
+          const u = new URL(settled);
+          if (/passport|login/i.test(u.hostname + u.pathname)) {
+            return {
+              ...(fallbackError as object),
+              ok: false,
+              needsLogin: true,
+              platform: detectedPlatform,
+              error: `目标商品页跳转至登录页（${u.hostname}），请登录后重试。`,
+            } as T;
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      const res = await executeJsWithTimeout<T | null>(
+        win,
+        `(async () => {
+          ${source}
+          return await (${scriptCall});
+        })()`,
+        12_000
+      );
+      if (res && typeof res === 'object') {
+        return {
+          ...(res as object),
+          ...(detectedPlatform ? { platform: detectedPlatform } : {}),
+        } as T;
+      }
+      return { ...(fallbackError as object), platform: detectedPlatform } as T;
+    } catch (err) {
+      return {
+        ...(fallbackError as object),
+        platform: detectedPlatform,
+        error: err instanceof Error ? err.message : String(err),
+      } as T;
+    } finally {
+      if (!win.isDestroyed()) win.destroy();
+    }
+  });
+}
+
+export async function fetchDetailInBackgroundWindow(
+  url: string,
+  opts: BackgroundSearchOptions
+): Promise<{
+  ok: boolean;
+  price?: number | null;
+  title?: string;
+  shopName?: string;
+  skuLabel?: string;
+  skuGroups?: unknown[];
+  skuOptions?: unknown[];
+  imageUrl?: string;
+  blocked?: boolean;
+  rateLimited?: boolean;
+  needsLogin?: boolean;
+  priceMasked?: boolean;
+  error?: string;
+}> {
+  return runExtractorOnUrl(url, opts.parsersDir, 'priceLedgerExtractDetail()', {
+    ok: false,
+    error: '未能读取商品详情页价格',
+  });
+}
+
+export async function fetchSkusInBackgroundWindow(
+  url: string,
+  opts: BackgroundSearchOptions
+): Promise<{
+  ok: boolean;
+  groups: unknown[];
+  options: unknown[];
+  selectedLabel?: string;
+  price?: number | null;
+  blocked?: boolean;
+  rateLimited?: boolean;
+  needsLogin?: boolean;
+  error?: string;
+}> {
+  return runExtractorOnUrl(url, opts.parsersDir, 'priceLedgerExtractSkus()', {
+    ok: false,
+    groups: [],
+    options: [],
+    error: '未能读取商品页可选型号列表',
+  });
+}
+
+export async function selectSkuInBackgroundWindow(
+  params: {
+    url: string;
+    label: string;
+    selections?: Array<{ groupName: string; value: string }>;
+  },
+  opts: BackgroundSearchOptions
+): Promise<{
+  ok: boolean;
+  label?: string;
+  price?: number | null;
+  title?: string;
+  url?: string;
+  blocked?: boolean;
+  rateLimited?: boolean;
+  needsLogin?: boolean;
+  priceMasked?: boolean;
+  error?: string;
+}> {
+  const call = `priceLedgerSelectSku(${JSON.stringify(params.selections ?? [])}, ${JSON.stringify(params.label ?? '')})`;
+  return runExtractorOnUrl(params.url, opts.parsersDir, call, {
+    ok: false,
+    error: '切换商品型号失败',
+  });
+}
+
 /** 查询某个平台分区里是否已有登录 cookie（与 LOGIN_COOKIE_NAMES 对齐） */
 export async function hasPlatformCookies(platform: 'jd' | 'taobao' | 'pdd'): Promise<boolean> {
   const ses = commerceSession();
@@ -420,5 +641,39 @@ export async function hasPlatformCookies(platform: 'jd' | 'taobao' | 'pdd'): Pro
     return cookies.some((c) => names.includes(c.name));
   } catch {
     return false;
+  }
+}
+
+const CLEAR_COOKIE_DOMAINS: Record<'jd' | 'taobao' | 'pdd', string[]> = {
+  jd: ['jd.com', 'jd.hk', '3.cn'],
+  taobao: ['taobao.com', 'tmall.com', 'tmall.hk', 'alibaba.com', 'mmstat.com', 'alipay.com'],
+  pdd: ['yangkeduo.com', 'pinduoduo.com'],
+};
+
+/** 清除指定平台的全部登录 Cookie，便于在「系统设置」里切换账号或退出登录 */
+export async function clearPlatformCookies(
+  platform: 'jd' | 'taobao' | 'pdd'
+): Promise<{ ok: boolean; removed: number; error?: string }> {
+  const ses = commerceSession();
+  const targets = CLEAR_COOKIE_DOMAINS[platform] ?? [];
+  let removed = 0;
+  try {
+    const all = await ses.cookies.get({});
+    for (const c of all) {
+      const domain = (c.domain || '').replace(/^\./, '').toLowerCase();
+      if (!domain) continue;
+      if (!targets.some((t) => domain === t || domain.endsWith(`.${t}`))) continue;
+      const cookieUrl = `http${c.secure ? 's' : ''}://${domain}${c.path || '/'}`;
+      await ses.cookies.remove(cookieUrl, c.name).catch(() => {});
+      removed += 1;
+    }
+    ses.flushStorageData();
+    return { ok: true, removed };
+  } catch (err) {
+    return {
+      ok: false,
+      removed,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }

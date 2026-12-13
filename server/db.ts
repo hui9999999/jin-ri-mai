@@ -72,6 +72,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   logisticsStalledHours: 48,
   userCity: '',
   enableWeatherContext: true,
+  minimizeToTray: true,
+  desktopNotifications: true,
 };
 
 const SCHEMA_VERSION = 2;
@@ -923,7 +925,7 @@ export class PriceLedgerDB {
       latestTrace: String(row.latest_trace || ''),
       latestTraceAt,
       traces,
-      source: (String(row.source || 'manual') as 'manual' | 'api' | 'extension'),
+      source: (String(row.source || 'manual') as 'manual' | 'api' | 'desktop' | 'extension'),
       stalledHours,
       lastCheckedAt: row.last_checked_at ? String(row.last_checked_at) : null,
       createdAt,
@@ -975,7 +977,7 @@ export class PriceLedgerDB {
       latestTrace: string;
       latestTraceAt: string | null;
       traces: LogisticsTraceNode[];
-      source: 'manual' | 'api' | 'extension';
+      source: 'manual' | 'api' | 'desktop' | 'extension';
       lastCheckedAt: string | null;
     }>
   ): { prev: ShipmentRecord | null; shipment: ShipmentRecord } {
@@ -2125,7 +2127,7 @@ export class PriceLedgerDB {
       return {
         keyword: String(row.keyword || keyword.trim()),
         engine:
-          String(row.engine) === 'playwright' ? 'playwright' : 'extension',
+          String(row.engine) === 'extension' ? 'extension' : 'desktop',
         results,
         elapsedMs: Number(row.elapsed_ms ?? 0),
         updatedAt,
@@ -2138,7 +2140,7 @@ export class PriceLedgerDB {
 
   saveSearchCache(
     keyword: string,
-    engine: 'extension' | 'playwright',
+    engine: 'desktop' | 'extension',
     results: PlatformSearchResult[],
     elapsedMs: number
   ): SearchCacheEntry {
@@ -2217,6 +2219,12 @@ export class PriceLedgerDB {
       enableWeatherContext: map.has('enableWeatherContext')
         ? map.get('enableWeatherContext') !== 'false'
         : DEFAULT_SETTINGS.enableWeatherContext,
+      minimizeToTray: map.has('minimizeToTray')
+        ? map.get('minimizeToTray') !== 'false'
+        : DEFAULT_SETTINGS.minimizeToTray,
+      desktopNotifications: map.has('desktopNotifications')
+        ? map.get('desktopNotifications') !== 'false'
+        : DEFAULT_SETTINGS.desktopNotifications,
     };
   }
 
@@ -2253,6 +2261,14 @@ export class PriceLedgerDB {
         typeof safePatch.enableWeatherContext === 'boolean'
           ? safePatch.enableWeatherContext
           : current.enableWeatherContext,
+      minimizeToTray:
+        typeof safePatch.minimizeToTray === 'boolean'
+          ? safePatch.minimizeToTray
+          : current.minimizeToTray,
+      desktopNotifications:
+        typeof safePatch.desktopNotifications === 'boolean'
+          ? safePatch.desktopNotifications
+          : current.desktopNotifications,
     };
 
     const stmt = this.db.prepare(

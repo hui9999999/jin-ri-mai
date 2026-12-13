@@ -70,10 +70,26 @@ export async function dispatchWebhook(
   }
 }
 
+export type DesktopAlertListener = (alert: AlertRecord, settings: AppSettings) => void;
+
+let desktopAlertListener: DesktopAlertListener | null = null;
+
+/** 注册桌面端原生弹窗通知回调；传 null 注销 */
+export function registerDesktopAlertListener(listener: DesktopAlertListener | null): void {
+  desktopAlertListener = listener;
+}
+
 export async function notifyAlert(
   settings: AppSettings,
   alert: AlertRecord
 ): Promise<WebhookResult | null> {
+  if (desktopAlertListener && settings.desktopNotifications !== false) {
+    try {
+      desktopAlertListener(alert, settings);
+    } catch {
+      // 桌面通知异常不应阻断提醒落库或 Webhook 推送
+    }
+  }
   if (!settings.webhookUrl.trim()) return null;
   return dispatchWebhook(settings, alert.title, alert.message, {
     groupId: alert.groupId,

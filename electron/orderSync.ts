@@ -187,9 +187,9 @@ export async function openOrderLogin(
 
 let orderSyncSource: string | null = null;
 
-function loadOrderSyncSource(extensionDir: string): string {
+function loadOrderSyncSource(parsersDir: string): string {
   if (orderSyncSource) return orderSyncSource;
-  orderSyncSource = fs.readFileSync(path.join(extensionDir, 'orderSync.js'), 'utf8');
+  orderSyncSource = fs.readFileSync(path.join(parsersDir, 'orderSync.js'), 'utf8');
   return orderSyncSource;
 }
 
@@ -208,10 +208,10 @@ export interface OrderSyncOutcome {
  */
 export async function collectOrdersInBackground(
   platform: 'jd' | 'taobao' | 'pdd',
-  extensionDir: string,
+  parsersDir: string,
   partition: string
 ): Promise<OrderSyncOutcome> {
-  const source = loadOrderSyncSource(extensionDir);
+  const source = loadOrderSyncSource(parsersDir);
   const url = ORDER_URLS[platform];
 
   const win = new BrowserWindow({
@@ -228,14 +228,22 @@ export async function collectOrdersInBackground(
   });
 
   try {
-    // 加载订单页；站内跳转中断按正常处理
+    // 加载订单页（带 20s 超时保护，避免卡死）；站内跳转中断按正常处理
+    let loadTimer: NodeJS.Timeout | null = null;
     try {
-      await win.loadURL(url);
+      await Promise.race([
+        win.loadURL(url),
+        new Promise<never>((_resolve, reject) => {
+          loadTimer = setTimeout(() => reject(new Error('订单页加载超时（20s）')), 20_000);
+        }),
+      ]);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!/ERR_ABORTED|ERR_FAILED|ERR_EMPTY_RESPONSE/i.test(msg)) {
         return { platform, ok: false, needsLogin: false, orders: [], error: msg };
       }
+    } finally {
+      if (loadTimer) clearTimeout(loadTimer);
     }
 
     // 等页面异步渲染与重定向稳定

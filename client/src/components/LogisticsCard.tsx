@@ -206,10 +206,10 @@ export function LogisticsCard({
             type="button"
             className="btn btn-sm"
             onClick={() => onOpenOrderSyncPage(syncOrderUrl)}
-            title="在浏览器打开平台订单/物流页，扩展已开启被动同步时将自动读取物流进度"
+            title="打开平台订单/物流页查看或登录订单会话"
           >
             <ExternalLink size={12} />
-            去平台订单页同步
+            打开平台订单页
           </button>
           <button
             type="button"

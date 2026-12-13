@@ -143,7 +143,6 @@ test('P0-1 同源网页经 health 无感配对拿到 HttpOnly Cookie', async () 
     assert.equal(cookie.split('=')[1], TOKEN);
     const res = await inject(app, 'GET', '/api/settings', undefined, { cookie });
     assert.equal(res.status, 200);
-    assert.equal((await inject(app, 'GET', '/api/auth/token', undefined, AUTH)).json<{ token: string }>().token, TOKEN);
   } finally {
     db.close();
   }
@@ -280,36 +279,28 @@ test('P0-2 内网/元数据/非 HTTPS 地址一律拒绝，本地模型地址需
   assert.equal(isAllowedHost('localhost:40999'), true, '端口顺延到任意值都应合法');
   assert.equal(isAllowedHost('127.0.0.1:5173'), true);
   assert.equal(isAllowedOrigin('https://evil.example', defaultOrigins(defaultPorts(3456))), false);
+  assert.equal(isAllowedOrigin('chrome-extension://abcdefghijklmnop', defaultOrigins(defaultPorts(3456))), false);
   assert.equal(isAllowedOrigin('http://localhost:5173', defaultOrigins(defaultPorts(3456))), true);
   assert.equal(timingSafeEqualStr(TOKEN, TOKEN), true);
   assert.equal(timingSafeEqualStr(TOKEN, TOKEN + 'x'), false);
 });
 
-test('P0-1 书签改走同源导入，不再跨域 POST /api/ingest', async () => {
+test('纯桌面端拒绝 chrome-extension:// 跨站 Origin 与已移除接口返回 404', async () => {
   const db = new PriceLedgerDB(':memory:');
   try {
     const app = securedApp(db);
-    const res = await inject(
+    assert.equal(
+      isAllowedOrigin('chrome-extension://abcdefghijklmnop', defaultOrigins(defaultPorts(3456))),
+      false
+    );
+    const bm = await inject(
       app,
       'GET',
       '/api/bookmarklet?origin=http%3A%2F%2Flocalhost%3A3456',
       undefined,
       AUTH
     );
-    assert.equal(res.status, 200);
-    const code = res.json<{ code: string }>().code;
-    assert.ok(code.startsWith('javascript:'));
-    assert.ok(code.includes('/?import='));
-    assert.ok(!code.includes('/api/ingest'));
-
-    const evil = await inject(
-      app,
-      'GET',
-      '/api/bookmarklet?origin=https%3A%2F%2Fevil.example',
-      undefined,
-      AUTH
-    );
-    assert.equal(evil.status, 400);
+    assert.equal(bm.status, 404);
   } finally {
     db.close();
   }

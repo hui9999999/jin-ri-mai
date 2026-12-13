@@ -135,31 +135,30 @@ test('API lifecycle: create group, ingest offer, update coupon, trigger target a
   }
 });
 
-test('API bookmarklet & settings persistence', async () => {
+test('API settings persistence (including desktop flags)', async () => {
   const db = new PriceLedgerDB(':memory:');
   const app = createApp(db, { authToken: null });
 
   try {
-    const bmRes = await inject(
-      app,
-      'GET',
-      '/api/bookmarklet?origin=http%3A%2F%2Flocalhost%3A3456'
-    );
-    assert.equal(bmRes.status, 200);
-    const bm = bmRes.json<{ code: string }>();
-    assert.ok(bm.code.startsWith('javascript:'));
-    assert.ok(bm.code.includes('/?import='));
-
     const setRes = await inject(app, 'PATCH', '/api/settings', {
       checkIntervalMinutes: 30,
       dropAlertPct: 8,
+      minimizeToTray: false,
+      desktopNotifications: false,
     });
     assert.equal(setRes.status, 200);
     const setJson = setRes.json<{
-      settings: { checkIntervalMinutes: number; dropAlertPct: number };
+      settings: {
+        checkIntervalMinutes: number;
+        dropAlertPct: number;
+        minimizeToTray: boolean;
+        desktopNotifications: boolean;
+      };
     }>();
     assert.equal(setJson.settings.checkIntervalMinutes, 30);
     assert.equal(setJson.settings.dropAlertPct, 8);
+    assert.equal(setJson.settings.minimizeToTray, false);
+    assert.equal(setJson.settings.desktopNotifications, false);
   } finally {
     db.close();
   }
@@ -798,104 +797,6 @@ test('API AI sessions & user memories CRUD, auto-extraction with revoke, and rol
   }
 });
 
-test('API passive-sync updates watched items safely and leaves untracked items uncreated', async () => {
-  const db = new PriceLedgerDB(':memory:');
-  const app = createApp(db, { authToken: null });
-
-  try {
-    // 1. Seed one watched item via /api/ingest with source: 'passive'
-    const seedRes = await inject(app, 'POST', '/api/ingest', {
-      groupName: '小米充电宝 20000mAh',
-      targetPrice: 120,
-      platform: 'jd',
-      shopName: '小米京东自营旗舰店',
-      title: '小米移动电源 20000mAh 自带线',
-      url: 'https://item.jd.com/1000123456.html?cu=true&utm_source=test',
-      listPrice: 149,
-      source: 'passive',
-    });
-    assert.equal(seedRes.status, 201);
-
-    // 2. Untracked URL returns matched:false + recentGroups, without creating any group/offer
-    const untrackedRes = await inject(app, 'POST', '/api/passive-sync', {
-      platform: 'taobao',
-      url: 'https://item.taobao.com/item.htm?id=888777666',
-      title: '未关注测试商品',
-      price: 99,
-    });
-    assert.equal(untrackedRes.status, 200);
-    const untracked = untrackedRes.json<{
-      matched: boolean;
-      action: string;
-      recentGroups: Array<{ id: string; name: string }>;
-    }>();
-    assert.equal(untracked.matched, false);
-    assert.equal(untracked.action, 'untracked');
-    assert.equal(untracked.recentGroups.length, 1);
-
-    // Verify group count is still 1
-    const groupsAfterUntracked = (await inject(app, 'GET', '/api/groups')).json<{
-      groups: unknown[];
-    }>();
-    assert.equal(groupsAfterUntracked.groups.length, 1);
-
-    // 3. Watched URL with different tracking query params matches canonicalKey,
-    // updates price + skuGroups, preserves good title against garbage, and triggers alert
-    const matchedRes = await inject(app, 'POST', '/api/passive-sync', {
-      platform: 'jd',
-      url: 'https://item.jd.com/1000123456.html?bbtf=other',
-      title: '最小单价计算器',
-      shopName: '小米京东自营旗舰店 4.9好评率高于同行',
-      price: 115,
-      skuLabel: '深空灰 · 20000mAh',
-      skuGroups: [
-        {
-          name: '颜色分类',
-          options: [
-            { value: '深空灰', selected: true },
-            { value: '浅咖色', selected: false },
-          ],
-        },
-      ],
-    });
-    assert.equal(matchedRes.status, 200);
-    const matched = matchedRes.json<{
-      matched: boolean;
-      action: string;
-      oldNetPrice: number;
-      newNetPrice: number;
-      priceDiff: number;
-      alertsCreated: Array<{ type: string }>;
-    }>();
-    assert.equal(matched.matched, true);
-    assert.equal(matched.action, 'updated');
-    assert.equal(matched.oldNetPrice, 149);
-    assert.equal(matched.newNetPrice, 115);
-    assert.equal(matched.priceDiff, -34);
-    assert.ok(matched.alertsCreated.length >= 1);
-
-    // Verify offer kept clean title/shop and updated skuGroups
-    const groupDetail = (
-      await inject(app, 'GET', `/api/groups/${untracked.recentGroups[0].id}`)
-    ).json<{
-      offers: Array<{
-        title: string;
-        shopName: string;
-        listPrice: number;
-        skuLabel: string;
-        skuGroups?: Array<{ name: string }>;
-      }>;
-    }>();
-    assert.equal(groupDetail.offers[0].title, '小米移动电源 20000mAh 自带线');
-    assert.equal(groupDetail.offers[0].shopName, '小米京东自营旗舰店');
-    assert.equal(groupDetail.offers[0].listPrice, 115);
-    assert.equal(groupDetail.offers[0].skuLabel, '深空灰 · 20000mAh');
-    assert.equal(groupDetail.offers[0].skuGroups?.[0]?.name, '颜色分类');
-  } finally {
-    db.close();
-  }
-});
-
 test('API persists imageUrl on platform_offers and backfills product_groups.image_url', async () => {
   const db = new PriceLedgerDB(':memory:');
   const app = createApp(db, { authToken: null });
@@ -926,9 +827,11 @@ test('API persists imageUrl on platform_offers and backfills product_groups.imag
       imageUrl: 'https://img.alicdn.com/g20_tb.jpg',
     });
 
-    // 4. Update second offer's imageUrl via passive-sync
-    await inject(app, 'POST', '/api/passive-sync', {
+    // 4. Update second offer's imageUrl via deduplicated /api/ingest
+    await inject(app, 'POST', '/api/ingest', {
+      groupId: grpId,
       platform: 'taobao',
+      title: '追觅韶光 G20 官方旗舰店',
       url: 'https://item.taobao.com/item.htm?id=555666777&spm=a21',
       price: 339,
       imageUrl: 'https://img.alicdn.com/g20_tb_new.jpg',
@@ -1141,151 +1044,6 @@ test('API alerts support single delete and bulk clear (read/all)', async () => {
     }>();
     assert.equal(finalList.alerts.length, 0);
     assert.equal(finalList.unreadCount, 0);
-  } finally {
-    db.close();
-  }
-});
-
-test('API passive-sync blocks SKU mismatch/unbound overwrites and supports switch_sku and add_variant', async () => {
-  const db = new PriceLedgerDB(':memory:');
-  const app = createApp(db, { authToken: null });
-
-  try {
-    const skuGroups = [
-      {
-        name: '规格',
-        options: [
-          { value: '48*74cm单只装', selected: true },
-          { value: '48*74cm一对装', selected: false },
-        ],
-      },
-      {
-        name: '高度',
-        options: [
-          { value: '浅蓝中枕', selected: true },
-          { value: '浅蓝高枕', selected: false },
-        ],
-      },
-    ];
-
-    // 1. Seed a Tmall offer locked to single pillow ¥46
-    const ingestRes = await inject(app, 'POST', '/api/ingest', {
-      groupName: '名创优品枕头',
-      platform: 'tmall',
-      shopName: 'MINISO名创优品家纺旗舰店',
-      title: '名创优品枕头枕芯乳胶记忆枕',
-      url: 'https://detail.tmall.com/item.htm?id=824568629732',
-      skuLabel: '48*74cm单只装 · 浅蓝中枕',
-      skuGroups,
-      listPrice: 46,
-      source: 'manual',
-    });
-    assert.equal(ingestRes.status, 201);
-    const { group, offer: singleOffer } = ingestRes.json<{
-      group: { id: string };
-      offer: { id: string };
-    }>();
-
-    // 2. Passive sync with DIFFERENT SKU ¥125.6 -> blocked as sku_mismatch; offer stays at ¥46
-    const mismatchRes = await inject(app, 'POST', '/api/passive-sync', {
-      platform: 'tmall',
-      url: 'https://detail.tmall.com/item.htm?id=824568629732&skuId=999000111',
-      title: '名创优品枕头枕芯乳胶记忆枕',
-      price: 125.6,
-      skuLabel: '48*74cm一对装 · 浅蓝高枕',
-      skuGroups,
-    });
-    assert.equal(mismatchRes.status, 200);
-    const mismatchBody = mismatchRes.json<{
-      matched: boolean;
-      action: string;
-      trackedSkuLabel: string;
-      trackedPrice: number;
-      offerId: string;
-    }>();
-    assert.equal(mismatchBody.matched, false);
-    assert.equal(mismatchBody.action, 'sku_mismatch');
-    assert.equal(mismatchBody.trackedSkuLabel, '48*74cm单只装 · 浅蓝中枕');
-    assert.equal(mismatchBody.trackedPrice, 46);
-    assert.equal(db.getOfferById(singleOffer.id)?.listPrice, 46);
-
-    // 3. mode: 'add_variant' saves the ¥125.6 pair pillow as a second offer in the same group
-    const addVariantRes = await inject(app, 'POST', '/api/passive-sync', {
-      mode: 'add_variant',
-      targetGroupId: group.id,
-      platform: 'tmall',
-      url: 'https://detail.tmall.com/item.htm?id=824568629732&skuId=999000111',
-      title: '名创优品枕头枕芯乳胶记忆枕',
-      price: 125.6,
-      skuLabel: '48*74cm一对装 · 浅蓝高枕',
-      skuGroups,
-    });
-    assert.equal(addVariantRes.status, 201);
-    const addVariantBody = addVariantRes.json<{
-      matched: boolean;
-      action: string;
-      offerId: string;
-    }>();
-    assert.equal(addVariantBody.matched, true);
-    assert.equal(addVariantBody.action, 'created_variant');
-
-    const groupDetailAfterAdd = db.getGroupDetail(group.id)!;
-    assert.equal(groupDetailAfterAdd.offers.length, 2);
-
-    // 4. Subsequent auto passive-sync for 一对装 ¥119 updates ONLY the 一对装 offer, keeping 单只装 at ¥46
-    const updatePairRes = await inject(app, 'POST', '/api/passive-sync', {
-      platform: 'tmall',
-      url: 'https://detail.tmall.com/item.htm?id=824568629732&skuId=999000111',
-      title: '名创优品枕头枕芯乳胶记忆枕',
-      price: 119,
-      skuLabel: '48*74cm一对装 · 浅蓝高枕',
-      skuGroups,
-    });
-    assert.equal(updatePairRes.status, 200);
-    assert.equal(updatePairRes.json<{ offerId: string }>().offerId, addVariantBody.offerId);
-    assert.equal(db.getOfferById(addVariantBody.offerId)?.listPrice, 119);
-    assert.equal(db.getOfferById(singleOffer.id)?.listPrice, 46);
-
-    // 5. mode: 'switch_sku' switches singleOffer to a new variant cleanly
-    const switchRes = await inject(app, 'POST', '/api/passive-sync', {
-      mode: 'switch_sku',
-      targetOfferId: singleOffer.id,
-      platform: 'tmall',
-      url: 'https://detail.tmall.com/item.htm?id=824568629732&skuId=888000222',
-      title: '名创优品枕头枕芯乳胶记忆枕',
-      price: 42,
-      skuLabel: '48*74cm单只装 · 浅蓝低枕',
-      skuGroups,
-    });
-    assert.equal(switchRes.status, 200);
-    assert.equal(switchRes.json<{ action: string }>().action, 'switched');
-    assert.equal(db.getOfferById(singleOffer.id)?.skuLabel, '48*74cm单只装 · 浅蓝低枕');
-    assert.equal(db.getOfferById(singleOffer.id)?.listPrice, 42);
-
-    // 6. Unbound offer on multi-SKU page triggers sku_unbound without auto-overwrite (Option 1A)
-    const unboundIngest = await inject(app, 'POST', '/api/ingest', {
-      groupName: '未绑定型号组',
-      platform: 'tmall',
-      shopName: '测试旗舰店',
-      title: '测试多规格商品',
-      url: 'https://detail.tmall.com/item.htm?id=777666555',
-      skuLabel: '',
-      listPrice: 88,
-    });
-    const unboundOfferId = unboundIngest.json<{ offer: { id: string } }>().offer.id;
-
-    const unboundPassive = await inject(app, 'POST', '/api/passive-sync', {
-      platform: 'tmall',
-      url: 'https://detail.tmall.com/item.htm?id=777666555&skuId=111222333',
-      title: '测试多规格商品',
-      price: 199,
-      skuLabel: '礼盒装',
-      skuGroups,
-    });
-    assert.equal(unboundPassive.status, 200);
-    assert.equal(unboundPassive.json<{ matched: boolean }>().matched, false);
-    assert.equal(unboundPassive.json<{ action: string }>().action, 'sku_unbound');
-    assert.equal(db.getOfferById(unboundOfferId)?.listPrice, 88);
   } finally {
     db.close();
   }

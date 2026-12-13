@@ -179,7 +179,9 @@ export interface DesktopOrderSyncOutcome {
  * 桌面端订单采集：主进程后台打开订单页，替代扩展的 chrome.tabs.query。
  * 不支持的平台（如纯网页环境）返回 null 由调用方回退扩展。
  */
-export async function collectOrdersViaDesktop(): Promise<DesktopOrderSyncOutcome[] | null> {
+export async function collectOrdersViaDesktop(
+  platforms?: Array<'jd' | 'taobao' | 'pdd'>
+): Promise<DesktopOrderSyncOutcome[] | null> {
   const bridge = (
     window as unknown as {
       plDesktop?: {
@@ -190,7 +192,7 @@ export async function collectOrdersViaDesktop(): Promise<DesktopOrderSyncOutcome
     }
   ).plDesktop;
   if (!bridge?.collectOrders) return null;
-  const res = await bridge.collectOrders();
+  const res = await bridge.collectOrders(platforms?.length ? { platforms } : undefined);
   return res?.results ?? null;
 }
 

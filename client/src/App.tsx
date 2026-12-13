@@ -52,6 +52,7 @@ import {
   openPlatformLogin,
   isDesktopApp,
   collectOrdersViaDesktop,
+  getPlatformLoginState,
   openOrderLoginViaDesktop,
   selectSkuViaExtension,
   setPassiveSyncViaExtension,
@@ -1186,19 +1187,49 @@ export function App() {
     let extSyncRes: Awaited<ReturnType<typeof syncOpenOrderTabsViaExtension>> | null = null;
     let desktopSynced = 0;
     let desktopNeedsLogin: string[] = [];
+    let desktopNoTarget = false;
 
-    // 桌面端：主进程后台打开各平台订单页采集（扩展的 tabs.query 在 Electron 不可用）
+    // 桌面端：主进程后台打开相关平台订单页采集（仅同步已有已购商品/运单的平台，或已登录平台，避免弹窗打扰）
     if (isDesktopApp()) {
-      const results = await collectOrdersViaDesktop().catch(() => null);
-      if (results) {
-        for (const r of results) {
-          if (r.needsLogin) {
-            desktopNeedsLogin.push(r.platform);
-            continue;
-          }
-          if (r.orders && r.orders.length > 0) {
-            const sync = await api.passiveLogisticsSync(r.platform, r.orders).catch(() => null);
-            if (sync?.matchedCount) desktopSynced += sync.matchedCount;
+      const normalizeSyncPlat = (p?: Platform | null): 'jd' | 'taobao' | 'pdd' | null => {
+        if (p === 'jd') return 'jd';
+        if (p === 'taobao' || p === 'tmall') return 'taobao';
+        if (p === 'pdd') return 'pdd';
+        return null;
+      };
+      const platSet = new Set<'jd' | 'taobao' | 'pdd'>();
+      for (const g of groups) {
+        if (g.status === 'purchased') {
+          const np = normalizeSyncPlat(g.purchasedPlatform);
+          if (np) platSet.add(np);
+        }
+      }
+      for (const s of shipments) {
+        const np = normalizeSyncPlat(s.platform);
+        if (np) platSet.add(np);
+      }
+      let targetPlatforms = Array.from(platSet);
+      if (targetPlatforms.length === 0) {
+        const loginState = await getPlatformLoginState().catch(() => null);
+        if (loginState) {
+          targetPlatforms = (['jd', 'taobao', 'pdd'] as const).filter((p) => loginState[p]);
+        }
+      }
+
+      if (targetPlatforms.length === 0) {
+        desktopNoTarget = true;
+      } else {
+        const results = await collectOrdersViaDesktop(targetPlatforms).catch(() => null);
+        if (results) {
+          for (const r of results) {
+            if (r.needsLogin) {
+              desktopNeedsLogin.push(r.platform);
+              continue;
+            }
+            if (r.orders && r.orders.length > 0) {
+              const sync = await api.passiveLogisticsSync(r.platform, r.orders).catch(() => null);
+              if (sync?.matchedCount) desktopSynced += sync.matchedCount;
+            }
           }
         }
       }
@@ -1220,17 +1251,17 @@ export function App() {
         .map((p) => PLATFORM_LABELS[p as 'jd'] ?? p)
         .join('、');
       setBannerNotice(`订单同步需要登录：${labels}。正在打开登录窗口…`);
-      // 订单域登录态与搜索域不互通，需单独登录一次；登录后自动重试采集
-      let loggedInAny = false;
+      const loggedInPlatforms: Array<'jd' | 'taobao' | 'pdd'> = [];
       for (const p of desktopNeedsLogin) {
-        const r = await openOrderLoginViaDesktop(p as 'jd' | 'taobao' | 'pdd').catch(() => null);
-        if (r?.loggedIn) loggedInAny = true;
+        const plat = p as 'jd' | 'taobao' | 'pdd';
+        const r = await openOrderLoginViaDesktop(plat).catch(() => null);
+        if (r?.loggedIn) loggedInPlatforms.push(plat);
       }
-      if (!loggedInAny) {
+      if (loggedInPlatforms.length === 0) {
         setBannerNotice(`已关闭登录窗口，${labels} 的订单同步需登录后才能使用。`);
         return;
       }
-      const retry = await collectOrdersViaDesktop().catch(() => null);
+      const retry = await collectOrdersViaDesktop(loggedInPlatforms).catch(() => null);
       let synced = 0;
       if (retry) {
         for (const r of retry) {
@@ -1259,7 +1290,11 @@ export function App() {
         `已从已打开的订单/物流页同步 ${extSyncRes.matchedCount} 条物流进度${summary ? `（${summary}）` : ''}。`
       );
     } else if (res.checkedCount === 0) {
-      setBannerNotice('当前没有需要查询的在途运单。');
+      setBannerNotice(
+        desktopNoTarget
+          ? '当前没有已购平台或已登录的订单通道，可先点击右侧「京东订单 / 淘宝订单 / 拼多多订单」登录一次后再同步。'
+          : '当前没有需要查询的在途运单。'
+      );
     } else if (res.warnings.length > 0 && res.updatedCount === 0) {
       setBannerNotice(res.warnings[0]);
     } else {

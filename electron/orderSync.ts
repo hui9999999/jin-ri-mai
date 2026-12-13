@@ -38,13 +38,17 @@ const ORDER_LOGIN_URLS: Record<'jd' | 'taobao' | 'pdd', string> = {
  */
 const ORDER_LOGIN_OR_RISK_RE =
   /login|passport|havanaone|risk_handler|privatedomain|punish|captcha|baxia|verify/i;
+const ORDER_LOGIN_FORM_RE =
+  /扫码登录|密码登录|手机登录|发送验证码|请先登录|亲，请登录/;
 
 export async function openOrderLogin(
   platform: 'jd' | 'taobao' | 'pdd',
   partition: string,
-  parent?: BrowserWindow | null
+  _parent?: BrowserWindow | null
 ): Promise<{ ok: boolean; loggedIn: boolean; error?: string }> {
-  const loginUrl = ORDER_LOGIN_URLS[platform];
+  // 直接打开订单页而不是裸登录页，让站点自动带上 ReturnUrl / redirectURL，
+  // 登录后直接跳回订单域并写入完整的订单域会话 Cookie。
+  const startUrl = ORDER_URLS[platform] || ORDER_LOGIN_URLS[platform];
   const win = new BrowserWindow({
     width: 1080,
     height: 820,
@@ -54,8 +58,6 @@ export async function openOrderLogin(
         : platform === 'taobao'
           ? '登录淘宝（订单页）'
           : '登录拼多多（订单页）',
-    parent: parent ?? undefined,
-    modal: false,
     autoHideMenuBar: true,
     webPreferences: {
       partition,
@@ -67,7 +69,10 @@ export async function openOrderLogin(
 
   return new Promise((resolve) => {
     let settled = false;
+    let sawLoginOrRisk = false;
+    let verifying = false;
     let successTimer: NodeJS.Timeout | null = null;
+    let poller: NodeJS.Timeout | null = null;
 
     const finish = (r: { ok: boolean; loggedIn: boolean; error?: string }) => {
       if (settled) return;
@@ -76,9 +81,62 @@ export async function openOrderLogin(
         clearTimeout(successTimer);
         successTimer = null;
       }
+      if (poller) {
+        clearInterval(poller);
+        poller = null;
+      }
       if (!win.isDestroyed()) win.destroy();
       resolve(r);
     };
+
+    const pageLooksOrderReady = async (): Promise<boolean> => {
+      if (win.isDestroyed()) return false;
+      const cur = win.webContents.getURL();
+      if (!cur.startsWith('http') || ORDER_LOGIN_OR_RISK_RE.test(cur)) {
+        sawLoginOrRisk = true;
+        return false;
+      }
+      const r = await win.webContents
+        .executeJavaScript(
+          `(() => {
+            const body = document.body ? document.body.innerText : '';
+            const hasOrderId = /(?:订单号|订单编号)[：:\\s]*\\d{8,}/.test(body);
+            const hasUser = /我的淘宝|已买到的宝贝|我的订单|我的京东|个人中心|退出登录|全部订单|待付款|待收货/.test(body);
+            const hasLoginForm = ${ORDER_LOGIN_FORM_RE}.test(body);
+            return { hasOrderId, hasUser, hasLoginForm };
+          })()`,
+          true
+        )
+        .catch(() => ({ hasOrderId: false, hasUser: false, hasLoginForm: false }));
+      if (r.hasLoginForm) {
+        sawLoginOrRisk = true;
+        return false;
+      }
+      if (r.hasOrderId || r.hasUser) return true;
+      return sawLoginOrRisk;
+    };
+
+    poller = setInterval(async () => {
+      if (settled || verifying || win.isDestroyed()) return;
+      const cur = win.webContents.getURL();
+      if (!cur.startsWith('http')) return;
+      if (ORDER_LOGIN_OR_RISK_RE.test(cur)) {
+        sawLoginOrRisk = true;
+        return;
+      }
+      verifying = true;
+      try {
+        if (await pageLooksOrderReady()) {
+          await new Promise((r) => setTimeout(r, 1200));
+          if (settled || win.isDestroyed()) return;
+          if (await pageLooksOrderReady()) {
+            finish({ ok: true, loggedIn: true });
+          }
+        }
+      } finally {
+        verifying = false;
+      }
+    }, 1500);
 
     // 离开登录/风控页并稳定留在业务域 → 视为登录完成；若中途跳回登录/二次验证则取消计时
     const check = () => {
@@ -86,21 +144,20 @@ export async function openOrderLogin(
       const cur = win.webContents.getURL();
       if (!cur.startsWith('http')) return;
       if (ORDER_LOGIN_OR_RISK_RE.test(cur)) {
+        sawLoginOrRisk = true;
         if (successTimer) {
           clearTimeout(successTimer);
           successTimer = null;
         }
         return;
       }
-      if (!successTimer) {
+      if (sawLoginOrRisk && !successTimer) {
         successTimer = setTimeout(() => {
           successTimer = null;
           if (settled || win.isDestroyed()) return;
-          const latest = win.webContents.getURL();
-          if (!latest.startsWith('http') || ORDER_LOGIN_OR_RISK_RE.test(latest)) {
-            return;
-          }
-          finish({ ok: true, loggedIn: true });
+          void pageLooksOrderReady().then((ok) => {
+            if (ok) finish({ ok: true, loggedIn: true });
+          });
         }, 1500);
       }
     };
@@ -113,10 +170,14 @@ export async function openOrderLogin(
         clearTimeout(successTimer);
         successTimer = null;
       }
+      if (poller) {
+        clearInterval(poller);
+        poller = null;
+      }
       resolve({ ok: true, loggedIn: false });
     });
 
-    win.loadURL(loginUrl).catch((err) => {
+    win.loadURL(startUrl).catch((err) => {
       const msg = err instanceof Error ? err.message : String(err);
       if (/ERR_ABORTED/i.test(msg)) return;
       finish({ ok: false, loggedIn: false, error: msg });
@@ -198,15 +259,15 @@ export async function collectOrdersInBackground(
           `(() => {
             const body = document.body ? document.body.innerText : '';
             const hasOrderId = /(?:订单号|订单编号)[：:\\s]*\\d{8,}/.test(body);
-            const hasUser = /我的淘宝|已买到的宝贝|我的订单|我的京东|个人中心|退出登录/.test(body);
-            const hasLoginForm = /扫码登录|密码登录|手机登录|发送验证码|免费注册|请先登录|亲，请登录/.test(body);
+            const hasUser = /我的淘宝|已买到的宝贝|我的订单|我的京东|个人中心|退出登录|全部订单|待付款|待收货/.test(body);
+            const hasLoginForm = ${ORDER_LOGIN_FORM_RE}.test(body);
             return { hasOrderId, hasUser, hasLoginForm, len: body.length };
           })()`,
           true
         )
         .catch(() => ({ hasOrderId: false, hasUser: false, hasLoginForm: false, len: 0 }));
       return {
-        loggedIn: Boolean(r.hasOrderId || (r.hasUser && !r.hasLoginForm)),
+        loggedIn: Boolean(r.hasOrderId || (r.hasUser && !ORDER_LOGIN_HOSTS[platform].test(curUrl))),
         hasLoginForm: Boolean(r.hasLoginForm),
         orderCount: r.hasOrderId ? 1 : 0,
         url: curUrl,

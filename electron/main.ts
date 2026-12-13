@@ -300,6 +300,9 @@ function createMainWindow(): BrowserWindow {
   attachWindowOpenHandler(win);
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (!w.isDestroyed()) w.destroy();
+    }
   });
   win.webContents.on('did-finish-load', () => {
     // Windows 下页面 <title> 会覆盖窗口标题，强制设回应用名
@@ -365,6 +368,19 @@ if (!app.requestSingleInstanceLock()) {
     try {
       // 移除 Electron 默认的 File/Edit/View/Window/Help 菜单栏（Windows/Linux）
       Menu.setApplicationMenu(null);
+
+      // 剥离 UA 中的 Electron 标识，降低电商订单域触发风控和反复要求登录的概率
+      const commerceSes = session.fromPartition(COMMERCE_PARTITION);
+      const cleanUa = commerceSes
+        .getUserAgent()
+        .replace(/\s*Electron\/[^\s]+/gi, '')
+        .replace(/\s*price-ledger\/[^\s]+/gi, '')
+        .replace(/\s*今日买\/[^\s]+/gi, '')
+        .trim();
+      commerceSes.setUserAgent(
+        cleanUa ||
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
+      );
 
       // 内置扩展放到后台异步加载，不阻塞本地服务启动与首屏窗口弹出
       void session.defaultSession

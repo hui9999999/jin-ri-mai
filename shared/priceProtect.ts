@@ -45,12 +45,11 @@ export function evaluatePriceProtection(
     }
   }
 
-  // Match purchased platform first (price protection requires same platform/store); fallback to all in-stock
+  // Match purchased platform only (price protection requires same platform/store)
   const inStock = offers.filter((o) => o.inStock);
-  const samePlatform = group.purchasedPlatform
+  const pool = group.purchasedPlatform
     ? inStock.filter((o) => o.platform === group.purchasedPlatform)
     : inStock;
-  const pool = samePlatform.length > 0 ? samePlatform : inStock;
 
   const bestMatchingNetPrice =
     pool.length > 0 ? Math.min(...pool.map((o) => o.breakdown.netPrice)) : null;

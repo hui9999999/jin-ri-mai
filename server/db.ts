@@ -567,47 +567,72 @@ export class PriceLedgerDB {
     const target = this.getGroupById(targetGroupId);
     if (!source || !target) return null;
 
-    const sourceOffers = this.listOffersByGroup(sourceGroupId);
-    for (const offer of sourceOffers) {
-      const dupInTarget = offer.canonicalKey
-        ? this.findOfferByCanonicalKey(offer.canonicalKey, targetGroupId)
-        : null;
-      if (dupInTarget) {
-        // Reassign snapshots to surviving offer, then remove duplicate offer
-        this.db
-          .prepare('UPDATE price_snapshots SET offer_id = ?, group_id = ? WHERE offer_id = ?')
-          .run(dupInTarget.id, targetGroupId, offer.id);
-        this.db.prepare('DELETE FROM platform_offers WHERE id = ?').run(offer.id);
-      } else {
-        this.db
-          .prepare('UPDATE platform_offers SET group_id = ? WHERE id = ?')
-          .run(targetGroupId, offer.id);
-        this.db
-          .prepare('UPDATE price_snapshots SET group_id = ? WHERE offer_id = ?')
-          .run(targetGroupId, offer.id);
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const sourceOffers = this.listOffersByGroup(sourceGroupId);
+      for (const offer of sourceOffers) {
+        const dupInTarget = offer.canonicalKey
+          ? this.findOfferByCanonicalKey(offer.canonicalKey, targetGroupId)
+          : null;
+        if (dupInTarget) {
+          // Reassign snapshots to surviving offer, then remove duplicate offer
+          this.db
+            .prepare('UPDATE price_snapshots SET offer_id = ?, group_id = ? WHERE offer_id = ?')
+            .run(dupInTarget.id, targetGroupId, offer.id);
+          this.db.prepare('DELETE FROM platform_offers WHERE id = ?').run(offer.id);
+        } else {
+          this.db
+            .prepare('UPDATE platform_offers SET group_id = ? WHERE id = ?')
+            .run(targetGroupId, offer.id);
+          this.db
+            .prepare('UPDATE price_snapshots SET group_id = ? WHERE offer_id = ?')
+            .run(targetGroupId, offer.id);
+        }
       }
-    }
 
-    this.db
-      .prepare('UPDATE alerts SET group_id = ?, group_name = ? WHERE group_id = ?')
-      .run(targetGroupId, target.name, sourceGroupId);
-    this.db
-      .prepare('UPDATE ai_messages SET group_id = ? WHERE group_id = ?')
-      .run(targetGroupId, sourceGroupId);
-    this.db
-      .prepare('UPDATE ai_reports SET group_id = ? WHERE group_id = ?')
-      .run(targetGroupId, sourceGroupId);
+      // 若目标组暂无物流记录，把源组的物流单迁移过来，避免 DELETE CASCADE 静默丢失运单
+      const targetShipment = this.db
+        .prepare('SELECT id FROM shipments WHERE group_id = ? LIMIT 1')
+        .get(targetGroupId);
+      if (!targetShipment) {
+        this.db
+          .prepare('UPDATE shipments SET group_id = ? WHERE group_id = ?')
+          .run(targetGroupId, sourceGroupId);
+      }
 
-    if (!target.imageUrl && source.imageUrl) {
       this.db
-        .prepare('UPDATE product_groups SET image_url = ? WHERE id = ?')
-        .run(source.imageUrl, targetGroupId);
-    }
+        .prepare('UPDATE ai_sessions SET bound_group_id = ? WHERE bound_group_id = ?')
+        .run(targetGroupId, sourceGroupId);
+      this.db
+        .prepare('UPDATE alerts SET group_id = ?, group_name = ? WHERE group_id = ?')
+        .run(targetGroupId, target.name, sourceGroupId);
+      this.db
+        .prepare('UPDATE ai_messages SET group_id = ? WHERE group_id = ?')
+        .run(targetGroupId, sourceGroupId);
+      this.db
+        .prepare('UPDATE ai_reports SET group_id = ? WHERE group_id = ?')
+        .run(targetGroupId, sourceGroupId);
 
-    this.db
-      .prepare('UPDATE product_groups SET updated_at = ? WHERE id = ?')
-      .run(new Date().toISOString(), targetGroupId);
-    this.db.prepare('DELETE FROM product_groups WHERE id = ?').run(sourceGroupId);
+      if (!target.imageUrl && source.imageUrl) {
+        this.db
+          .prepare('UPDATE product_groups SET image_url = ? WHERE id = ?')
+          .run(source.imageUrl, targetGroupId);
+      }
+
+      this.db
+        .prepare('UPDATE product_groups SET updated_at = ? WHERE id = ?')
+        .run(new Date().toISOString(), targetGroupId);
+      this.db.prepare('DELETE FROM product_groups WHERE id = ?').run(sourceGroupId);
+
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK;');
+      } catch {
+        // Ignore rollback errors
+      }
+      throw err;
+    }
 
     return this.getGroupById(targetGroupId);
   }
@@ -2434,6 +2459,17 @@ export class PriceLedgerDB {
       'settings',
     ];
 
+    const secretKeySet = new Set(['llmApiKey', 'webSearchApiKey', 'logisticsApiKey']);
+    const existingSecrets = new Map<string, string>();
+    for (const sk of secretKeySet) {
+      const existingRow = this.db
+        .prepare('SELECT value FROM settings WHERE key = ?')
+        .get(sk) as { value?: string } | undefined;
+      if (existingRow && typeof existingRow.value === 'string' && existingRow.value.trim()) {
+        existingSecrets.set(sk, existingRow.value);
+      }
+    }
+
     const inserted: Record<string, number> = {};
     this.db.exec('PRAGMA foreign_keys = OFF;');
     this.db.exec('BEGIN IMMEDIATE;');
@@ -2444,6 +2480,7 @@ export class PriceLedgerDB {
         }
       }
 
+      const restoredSecretKeys = new Set<string>();
       for (const table of tableOrder) {
         const rows = Array.isArray(payload.tables?.[table])
           ? payload.tables[table]
@@ -2453,7 +2490,16 @@ export class PriceLedgerDB {
 
         for (const row of rows) {
           if (!row || typeof row !== 'object') continue;
-          const keys = Object.keys(row).filter((k) => validCols.has(k));
+          const rowObj = { ...(row as Record<string, unknown>) };
+          if (table === 'settings' && typeof rowObj.key === 'string' && secretKeySet.has(rowObj.key)) {
+            const incomingVal = String(rowObj.value ?? '').trim();
+            if (!incomingVal && existingSecrets.has(rowObj.key)) {
+              rowObj.value = existingSecrets.get(rowObj.key)!;
+            }
+            restoredSecretKeys.add(rowObj.key);
+          }
+
+          const keys = Object.keys(rowObj).filter((k) => validCols.has(k));
           if (keys.length === 0) continue;
 
           const colSql = keys.join(', ');
@@ -2464,7 +2510,7 @@ export class PriceLedgerDB {
             `${verb} INTO ${table} (${colSql}) VALUES (${phSql})`
           );
           const vals = keys.map((k) => {
-            const v = (row as Record<string, unknown>)[k];
+            const v = rowObj[k];
             if (v === undefined) return null;
             if (typeof v === 'boolean') return v ? 1 : 0;
             return v as string | number | null;
@@ -2473,6 +2519,17 @@ export class PriceLedgerDB {
           count += Number(info.changes ?? 0);
         }
         inserted[table] = count;
+      }
+
+      // 默认导出的脱敏备份若缺失密钥行，replace 模式下保留本机原有密钥避免被静默清空
+      if (mode === 'replace') {
+        for (const [sk, sv] of existingSecrets.entries()) {
+          if (!restoredSecretKeys.has(sk)) {
+            this.db
+              .prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+              .run(sk, sv);
+          }
+        }
       }
 
       this.db.exec('COMMIT;');

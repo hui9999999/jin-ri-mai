@@ -76,12 +76,18 @@ export function BookmarkletModal({
 
   useEffect(() => {
     if (!open || !platformStatus) return;
-    const hasCool = (['jd', 'taobao', 'pdd'] as const).some(
-      (k) => platformStatus[k]?.status === 'cooldown' && platformStatus[k].cooldownUntil > Date.now()
+    const maxCooldownUntil = Math.max(
+      ...(['jd', 'taobao', 'pdd'] as const).map((k) =>
+        platformStatus[k]?.status === 'cooldown' ? platformStatus[k].cooldownUntil : 0
+      )
     );
-    if (!hasCool) return;
+    if (maxCooldownUntil <= Date.now()) return;
     setNowTick(Date.now());
-    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    const t = setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+      if (now >= maxCooldownUntil) clearInterval(t);
+    }, 1000);
     return () => clearInterval(t);
   }, [open, platformStatus]);
 

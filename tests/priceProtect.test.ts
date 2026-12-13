@@ -75,3 +75,22 @@ test('evaluatePriceProtection marks expired window and yields no claimable amoun
   assert.equal(report.isExpired, true);
   assert.equal(report.claimableAmount, null);
 });
+
+test('evaluatePriceProtection does not fall back to other platforms when purchased platform has no in-stock offers', () => {
+  const nowMs = Date.UTC(2026, 11, 8, 10, 0, 0);
+  const offers = enrichAndRankOffers([makeOffer('pdd', 850)], 'netPrice');
+
+  const report = evaluatePriceProtection(
+    {
+      status: 'purchased',
+      purchasedPrice: 1000,
+      purchasedPlatform: 'jd',
+      priceProtectUntil: new Date(nowMs + 5 * 86400_000).toISOString(),
+    },
+    offers,
+    nowMs
+  );
+
+  assert.equal(report.bestMatchingNetPrice, null);
+  assert.equal(report.claimableAmount, null);
+});

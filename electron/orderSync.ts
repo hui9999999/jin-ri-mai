@@ -36,9 +36,13 @@ const ORDER_LOGIN_URLS: Record<'jd' | 'taobao' | 'pdd', string> = {
  * 淘宝 s.taobao.com 已登录时 buyertrade.taobao.com 仍可能要求重新登录。
  * 因此订单同步需要单独在这套分区里完成一次订单域登录。
  */
+const ORDER_LOGIN_OR_RISK_RE =
+  /login|passport|havanaone|risk_handler|privatedomain|punish|captcha|baxia|verify/i;
+
 export async function openOrderLogin(
   platform: 'jd' | 'taobao' | 'pdd',
-  partition: string
+  partition: string,
+  parent?: BrowserWindow | null
 ): Promise<{ ok: boolean; loggedIn: boolean; error?: string }> {
   const loginUrl = ORDER_LOGIN_URLS[platform];
   const win = new BrowserWindow({
@@ -50,6 +54,8 @@ export async function openOrderLogin(
         : platform === 'taobao'
           ? '登录淘宝（订单页）'
           : '登录拼多多（订单页）',
+    parent: parent ?? undefined,
+    modal: false,
     autoHideMenuBar: true,
     webPreferences: {
       partition,
@@ -61,26 +67,52 @@ export async function openOrderLogin(
 
   return new Promise((resolve) => {
     let settled = false;
+    let successTimer: NodeJS.Timeout | null = null;
+
     const finish = (r: { ok: boolean; loggedIn: boolean; error?: string }) => {
       if (settled) return;
       settled = true;
+      if (successTimer) {
+        clearTimeout(successTimer);
+        successTimer = null;
+      }
       if (!win.isDestroyed()) win.destroy();
       resolve(r);
     };
 
-    // 离开登录页并进入业务域 → 视为登录完成
+    // 离开登录/风控页并稳定留在业务域 → 视为登录完成；若中途跳回登录/二次验证则取消计时
     const check = () => {
-      if (settled) return;
+      if (settled || win.isDestroyed()) return;
       const cur = win.webContents.getURL();
       if (!cur.startsWith('http')) return;
-      if (/login|passport|havanaone/i.test(cur)) return;
-      setTimeout(() => finish({ ok: true, loggedIn: true }), 1500);
+      if (ORDER_LOGIN_OR_RISK_RE.test(cur)) {
+        if (successTimer) {
+          clearTimeout(successTimer);
+          successTimer = null;
+        }
+        return;
+      }
+      if (!successTimer) {
+        successTimer = setTimeout(() => {
+          successTimer = null;
+          if (settled || win.isDestroyed()) return;
+          const latest = win.webContents.getURL();
+          if (!latest.startsWith('http') || ORDER_LOGIN_OR_RISK_RE.test(latest)) {
+            return;
+          }
+          finish({ ok: true, loggedIn: true });
+        }, 1500);
+      }
     };
     win.webContents.on('did-navigate', check);
     win.webContents.on('did-navigate-in-page', check);
     win.on('closed', () => {
       if (settled) return;
       settled = true;
+      if (successTimer) {
+        clearTimeout(successTimer);
+        successTimer = null;
+      }
       resolve({ ok: true, loggedIn: false });
     });
 
@@ -135,11 +167,7 @@ export async function collectOrdersInBackground(
   });
 
   try {
-    // 先注入采集脚本（它自己会注册到 globalThis，不会自动触发同步）
-    await win.loadURL('about:blank').catch(() => {});
-    await win.webContents.executeJavaScript(source, true).catch(() => {});
-
-    // 再加载订单页；站内跳转中断按正常处理
+    // 加载订单页；站内跳转中断按正常处理
     try {
       await win.loadURL(url);
     } catch (err) {
@@ -149,7 +177,7 @@ export async function collectOrdersInBackground(
       }
     }
 
-    // 页面内容异步渲染，且 orderSync.js 在导航后需要重新注入
+    // 等页面异步渲染与重定向稳定
     await new Promise((r) => setTimeout(r, 2500));
     await win.webContents.executeJavaScript(source, true).catch(() => {});
     // 等页面充分渲染后再判定，避免重定向中途误判
@@ -157,21 +185,21 @@ export async function collectOrdersInBackground(
 
     // 判定逻辑：
     //  1) 先看页面是否真的呈现登录态（有订单号/用户名/订单列表）—— 这是最强信号
-    //  2) 再看 URL 是否停在登录域 —— 仅在页面无登录态时才认定需要登录
-    // 只靠 URL 会误伤：淘宝订单页加载过程中会短暂经过 login 域再跳回。
+    //  2) 再看 URL 是否停在登录域或页面出现登录表单 —— 覆盖同页弹层登录
     const probe = async (): Promise<{
       loggedIn: boolean;
+      hasLoginForm: boolean;
       orderCount: number;
       url: string;
     }> => {
-      const url = win.webContents.getURL();
+      const curUrl = win.webContents.getURL();
       const r = await win.webContents
         .executeJavaScript(
           `(() => {
             const body = document.body ? document.body.innerText : '';
             const hasOrderId = /(?:订单号|订单编号)[：:\\s]*\\d{8,}/.test(body);
             const hasUser = /我的淘宝|已买到的宝贝|我的订单|我的京东|个人中心|退出登录/.test(body);
-            const hasLoginForm = /扫码登录|密码登录|手机登录|发送验证码|免费注册/.test(body);
+            const hasLoginForm = /扫码登录|密码登录|手机登录|发送验证码|免费注册|请先登录|亲，请登录/.test(body);
             return { hasOrderId, hasUser, hasLoginForm, len: body.length };
           })()`,
           true
@@ -179,23 +207,30 @@ export async function collectOrdersInBackground(
         .catch(() => ({ hasOrderId: false, hasUser: false, hasLoginForm: false, len: 0 }));
       return {
         loggedIn: Boolean(r.hasOrderId || (r.hasUser && !r.hasLoginForm)),
+        hasLoginForm: Boolean(r.hasLoginForm),
         orderCount: r.hasOrderId ? 1 : 0,
-        url,
+        url: curUrl,
       };
     };
 
     let p = await probe();
-    // 若既无登录态又停在登录域，再等一轮给重定向留时间
-    if (!p.loggedIn && ORDER_LOGIN_HOSTS[platform].test(p.url)) {
+    // 若既无登录态又停在登录域或呈现登录框，再等一轮给重定向留时间
+    if (!p.loggedIn && (ORDER_LOGIN_HOSTS[platform].test(p.url) || p.hasLoginForm)) {
       await new Promise((r) => setTimeout(r, 2500));
       p = await probe();
     }
-    if (!p.loggedIn && ORDER_LOGIN_HOSTS[platform].test(p.url)) {
+    if (!p.loggedIn && (ORDER_LOGIN_HOSTS[platform].test(p.url) || p.hasLoginForm)) {
       return { platform, ok: true, needsLogin: true, orders: [] };
     }
 
-    // 多次尝试：订单列表可能分片加载
+    // 多次尝试：订单列表可能分片加载；若期间发生重定向导致 hooks 丢失则补注一次
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      const hasHooks = await win.webContents
+        .executeJavaScript(`Boolean(globalThis.__priceLedgerOrderSyncTestHooks)`, true)
+        .catch(() => false);
+      if (!hasHooks) {
+        await win.webContents.executeJavaScript(source, true).catch(() => {});
+      }
       const res = await win.webContents
         .executeJavaScript(
           `(() => {

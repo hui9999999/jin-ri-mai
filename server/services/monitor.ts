@@ -180,6 +180,7 @@ export async function checkGroupPrices(
           newPrice: bestOffer.breakdown.netPrice,
         });
         alertsCreated.push(alert);
+        await notifyAlert(db.getSettings(), alert);
       }
     }
   }
@@ -188,47 +189,53 @@ export async function checkGroupPrices(
 }
 
 export function startMonitorScheduler(db: PriceLedgerDB): () => void {
-  let timer: ReturnType<typeof setInterval> | null = null;
-  let lastIntervalMinutes = db.getSettings().checkIntervalMinutes;
+  let running = false;
+  let stopped = false;
+  let lastRunAt = Date.now();
 
   const tick = async () => {
-    const groups = db.listGroupsRaw();
-    for (const g of groups) {
-      if (g.status === 'archived') continue;
-      try {
-        await checkGroupPrices(db, g.id);
-      } catch {
-        // Keep monitor loop resilient
+    if (running || stopped) return;
+    running = true;
+    try {
+      lastRunAt = Date.now();
+      const groups = db.listGroupsRaw();
+      for (const g of groups) {
+        if (stopped) return;
+        if (g.status === 'archived') continue;
+        try {
+          await checkGroupPrices(db, g.id);
+        } catch {
+          // Keep monitor loop resilient
+        }
       }
-    }
-    const activeShipments = db.listActiveShipments();
-    for (const s of activeShipments) {
-      try {
-        await syncGroupShipmentAndNotify(db, s.groupId, {
-          queryApi: Boolean(s.trackingNo),
-        });
-      } catch {
-        // Keep logistics scheduler resilient
+      const activeShipments = db.listActiveShipments();
+      for (const s of activeShipments) {
+        if (stopped) return;
+        try {
+          await syncGroupShipmentAndNotify(db, s.groupId, {
+            queryApi: Boolean(s.trackingNo),
+          });
+        } catch {
+          // Keep logistics scheduler resilient
+        }
       }
+    } finally {
+      running = false;
     }
   };
 
-  const schedule = (minutes: number) => {
-    if (timer) clearInterval(timer);
-    const ms = Math.max(5, minutes) * 60_000;
-    timer = setInterval(() => {
+  // 每 60 秒检查一次是否到达巡检周期，这样调短巡检间隔（如从 1440 分改为 5 分）最多 1 分钟内生效，且不会重叠并发
+  const timer = setInterval(() => {
+    if (stopped || running) return;
+    const intervalMs = Math.max(5, db.getSettings().checkIntervalMinutes) * 60_000;
+    if (Date.now() - lastRunAt >= intervalMs) {
       void tick();
-      const nextMin = db.getSettings().checkIntervalMinutes;
-      if (nextMin !== lastIntervalMinutes) {
-        lastIntervalMinutes = nextMin;
-        schedule(nextMin);
-      }
-    }, ms);
-    timer.unref();
-  };
+    }
+  }, 60_000);
+  timer.unref();
 
-  schedule(lastIntervalMinutes);
   return () => {
-    if (timer) clearInterval(timer);
+    stopped = true;
+    clearInterval(timer);
   };
 }

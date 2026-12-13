@@ -154,6 +154,7 @@ export function App() {
   } | null>(null);
   const [liveExtNotice, setLiveExtNotice] = useState<string | null>(null);
   const searchSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
   const skuPrefetchInFlightRef = useRef<Set<string>>(new Set());
   const [prefetchingSkuOfferIds, setPrefetchingSkuOfferIds] = useState<string[]>([]);
   const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([]);
@@ -217,7 +218,9 @@ export function App() {
   }, []);
 
   const loadDetail = useCallback(async (id: string, sort: 'netPrice' | 'unitPrice') => {
+    const seq = ++detailSeqRef.current;
     const d = await api.getGroupDetail(id, sort);
+    if (detailSeqRef.current !== seq || selectedIdRef.current !== id) return;
     setDetail(d);
     setNotesDraft(d.group.notes || '');
     setPurchasedPriceInput(
@@ -426,6 +429,7 @@ export function App() {
 
   useEffect(() => {
     if (!selectedId) {
+      detailSeqRef.current++;
       setDetail(null);
       return;
     }
@@ -850,6 +854,7 @@ export function App() {
     }
 
     await refreshGroups(gid);
+    selectedIdRef.current = gid;
     setSelectedId(gid);
     await loadDetail(gid, sortBy);
     await refreshAlerts();
@@ -1426,11 +1431,13 @@ export function App() {
 
   const handleCheckGroup = async () => {
     if (!detail) return;
+    const targetGroupId = detail.group.id;
+    const targetOffers = detail.offers;
     setCheckingPrices(true);
     setBannerNotice(null);
     try {
       if (extensionReady) {
-        const urlOffers = detail.offers.filter(
+        const urlOffers = targetOffers.filter(
           (o) => Boolean(o.url && /^https?:\/\//i.test(o.url))
         );
         if (urlOffers.length === 0) {
@@ -1468,8 +1475,10 @@ export function App() {
           }
         }
 
-        await loadDetail(detail.group.id, sortBy);
-        await refreshGroups(detail.group.id);
+        if (selectedIdRef.current === targetGroupId) {
+          await loadDetail(targetGroupId, sortByRef.current);
+        }
+        await refreshGroups(selectedIdRef.current);
         await refreshAlerts();
         const skipNote = skippedCount > 0 ? `（跳过 ${skippedCount} 个冷却/需登录渠道）` : '';
         if (updatedCount > 0) {
@@ -1480,9 +1489,11 @@ export function App() {
         return;
       }
 
-      const res = await api.checkGroupPrices(detail.group.id);
-      setDetail(res.detail);
-      await refreshGroups(detail.group.id);
+      const res = await api.checkGroupPrices(targetGroupId);
+      if (selectedIdRef.current === targetGroupId) {
+        setDetail(res.detail);
+      }
+      await refreshGroups(selectedIdRef.current);
       await refreshAlerts();
       if (res.updatedCount > 0) {
         setBannerNotice(`已巡检 ${res.checkedCount} 个渠道，更新 ${res.updatedCount} 条报价。`);
@@ -1972,6 +1983,8 @@ export function App() {
 
                     {detail.group.status === 'purchased' && (
                       <LogisticsCard
+                        key={detail.group.id}
+                        groupId={detail.group.id}
                         groupName={detail.group.name}
                         purchasedPlatform={detail.group.purchasedPlatform}
                         shipment={detail.shipment}
@@ -2397,6 +2410,7 @@ export function App() {
         onImported={async (gid, createdOffer) => {
           await refreshGroups(gid);
           setActivePage('ledger');
+          selectedIdRef.current = gid;
           setSelectedId(gid);
           await loadDetail(gid, sortBy);
           await refreshAlerts();

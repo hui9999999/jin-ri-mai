@@ -1186,6 +1186,7 @@ function priceLedgerExtractDetail() {
     if (!price && !isPriceMasked) {
       var bm = (document.body && document.body.innerText ? document.body.innerText : '')
         .slice(0, 4000)
+        .replace(/,/g, '')
         .match(/(?:到手价|券后价|补贴价|¥|￥)\s*(\d{1,6}(?:\.\d{1,2})?)(?![\d.?？*])/);
       if (bm) price = parseFloat(bm[1]);
     }
@@ -2008,6 +2009,7 @@ async function priceLedgerSelectSku(selectionsInput, targetLabelInput) {
     if (!price && !isSelPriceMasked) {
       var bm = (document.body && document.body.innerText ? document.body.innerText : '')
         .slice(0, 4000)
+        .replace(/,/g, '')
         .match(/(?:到手价|券后价|补贴价|¥|￥)\s*(\d{1,6}(?:\.\d{1,2})?)(?![\d.?？*])/);
       if (bm) price = parseFloat(bm[1]);
     }

@@ -316,6 +316,19 @@ function requireDestructiveConfirm(body: unknown): boolean {
   );
 }
 
+function isLocalOllamaUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return (
+      (h === 'localhost' || h === '127.0.0.1' || h === '::1') &&
+      u.port === '11434'
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** 测试连通类端点统一解析凭证：禁止「自定义地址 + 库中旧 Key」混用 */
 function resolveLlmTestCredential(
   current: { llmBaseUrl: string; llmApiKey: string },
@@ -327,11 +340,14 @@ function resolveLlmTestCredential(
     typeof b.llmBaseUrl === 'string' ? b.llmBaseUrl : current.llmBaseUrl;
   const rawKey = typeof b.llmApiKey === 'string' ? b.llmApiKey.trim() : '';
   const supplied = rawKey && !isMaskedSecret(rawKey) ? rawKey : '';
+  const changed =
+    baseUrl.trim().replace(/\/+$/, '') !==
+    current.llmBaseUrl.trim().replace(/\/+$/, '');
   if (enabled) {
-    const changed =
-      baseUrl.trim().replace(/\/+$/, '') !==
-      current.llmBaseUrl.trim().replace(/\/+$/, '');
     if (changed && !supplied) {
+      if (isLocalOllamaUrl(baseUrl)) {
+        return { ok: true, baseUrl, apiKey: '' };
+      }
       return {
         ok: false,
         error: '更换服务地址时必须同时填写新的 API Key，已拒绝复用已保存的密钥',
@@ -346,7 +362,7 @@ function resolveLlmTestCredential(
       };
     }
   }
-  return { ok: true, baseUrl, apiKey: supplied || current.llmApiKey };
+  return { ok: true, baseUrl, apiKey: supplied || (changed ? '' : current.llmApiKey) };
 }
 
 export interface AppOptions extends CreateAppOptions {
@@ -1956,9 +1972,13 @@ export function createApp(
             | 'bocha'
             | 'serper')
         : current.webSearchProvider;
-    const apiKey =
+    const rawSearchKey =
       typeof req.body?.webSearchApiKey === 'string'
-        ? req.body.webSearchApiKey
+        ? req.body.webSearchApiKey.trim()
+        : '';
+    const apiKey =
+      rawSearchKey && !isMaskedSecret(rawSearchKey)
+        ? rawSearchKey
         : current.webSearchApiKey;
     const llmCred = resolveLlmTestCredential(current, req.body, sec.enabled);
     if (!llmCred.ok) {
@@ -2100,11 +2120,17 @@ export function createApp(
       const currentBase = current.llmBaseUrl.trim().replace(/\/+$/, '');
       if (nextBase && nextBase !== currentBase) {
         const rawKey = (req.body as Record<string, unknown> | null)?.llmApiKey;
-        if (typeof rawKey !== 'string' || !rawKey.trim() || isMaskedSecret(rawKey)) {
-          res.status(400).json({
-            error: '更换 LLM 服务地址时必须同时填写新的 API Key（禁止复用已保存的密钥）',
-          });
-          return;
+        const hasNewKey =
+          typeof rawKey === 'string' && rawKey.trim() && !isMaskedSecret(rawKey);
+        if (!hasNewKey) {
+          if (isLocalOllamaUrl(nextBase)) {
+            patch.llmApiKey = '';
+          } else {
+            res.status(400).json({
+              error: '更换 LLM 服务地址时必须同时填写新的 API Key（禁止复用已保存的密钥）',
+            });
+            return;
+          }
         }
       }
       for (const field of ['llmBaseUrl', 'webhookUrl'] as const) {

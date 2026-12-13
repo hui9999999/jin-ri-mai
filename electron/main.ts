@@ -8,7 +8,7 @@ import {
   openPlatformLogin,
   searchInBackgroundWindow,
 } from './backgroundSearch.js';
-import { collectOrdersInBackground, openOrderLogin } from './orderSync.js';
+import { collectOrdersInBackground, openOrderLogin, type OrderSyncOutcome } from './orderSync.js';
 
 const START_PORT = 3456;
 const MAX_PORT_TRIES = 20;
@@ -18,6 +18,8 @@ const SMOKE = process.env.PL_SMOKE === '1';
 let mainWindow: BrowserWindow | null = null;
 let running: RunningServer | null = null;
 let shuttingDown = false;
+let activeOrderCollect: Promise<{ ok: boolean; results: OrderSyncOutcome[] }> | null = null;
+let lastExtensionLoad = 'skipped';
 
 /** 与 appId / productName 解耦，固定英文目录名，避免升级后路径漂移 */
 function dataDir(): string {
@@ -137,16 +139,24 @@ ipcMain.handle(
 ipcMain.handle(
   'pl:collect-orders',
   async (_event, payload: { platforms?: Array<'jd' | 'taobao' | 'pdd'> }) => {
+    if (activeOrderCollect) return activeOrderCollect;
     const list = payload?.platforms?.length
       ? payload.platforms
       : (['jd', 'taobao', 'pdd'] as const);
-    const results = [];
-    for (const platform of list) {
-      if (!['jd', 'taobao', 'pdd'].includes(platform)) continue;
-      const r = await collectOrdersInBackground(platform, extensionFolder(), 'persist:pl-commerce');
-      results.push(r);
+    activeOrderCollect = (async () => {
+      const results: OrderSyncOutcome[] = [];
+      for (const platform of list) {
+        if (!['jd', 'taobao', 'pdd'].includes(platform)) continue;
+        const r = await collectOrdersInBackground(platform, extensionFolder(), 'persist:pl-commerce');
+        results.push(r);
+      }
+      return { ok: true, results };
+    })();
+    try {
+      return await activeOrderCollect;
+    } finally {
+      activeOrderCollect = null;
     }
-    return { ok: true, results };
   }
 );
 
@@ -159,7 +169,7 @@ ipcMain.handle(
       return { ok: false, loggedIn: false, error: '不支持的平台' };
     }
     try {
-      return await openOrderLogin(platform, 'persist:pl-commerce');
+      return await openOrderLogin(platform, 'persist:pl-commerce', mainWindow);
     } catch (err) {
       return {
         ok: false,
@@ -218,13 +228,69 @@ async function shutdown(): Promise<void> {
   app.quit();
 }
 
+function createMainWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 840,
+    title: '今日买',
+    show: !SMOKE,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
+  });
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+  win.webContents.on('did-finish-load', () => {
+    // Windows 下页面 <title> 会覆盖窗口标题，强制设回应用名
+    win.setTitle('今日买');
+    void (async () => {
+      let probe: { visible?: boolean; onboarded?: string | null } = {};
+      try {
+        // React 挂载是异步的，轮询等待首次渲染提交到 DOM
+        probe = (await win.webContents.executeJavaScript(`
+          new Promise(function (resolve) {
+            var n = 0;
+            function check() {
+              var el = document.querySelector('[aria-label="首次启动引导"]');
+              if (el) return resolve({ visible: true, onboarded: localStorage.getItem('pl_onboarded_v1') });
+              if (++n > 20) return resolve({ visible: false, onboarded: localStorage.getItem('pl_onboarded_v1') });
+              setTimeout(check, 100);
+            }
+            check();
+          })
+        `)) as { visible?: boolean; onboarded?: string | null };
+      } catch {
+        /* 页面尚未就绪时忽略 */
+      }
+      writeRuntimeState(true, {
+        onboardingVisible: Boolean(probe.visible),
+        onboardedBefore: probe.onboarded ?? null,
+        extensionLoad: lastExtensionLoad,
+      });
+      if (SMOKE) win.close();
+    })();
+  });
+  mainWindow = win;
+  return win;
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+      return;
+    }
+    if (running && !shuttingDown) {
+      const win = createMainWindow();
+      void win.loadURL(`http://127.0.0.1:${running.port}/`);
+    }
   });
 
   app.on('before-quit', (event) => {
@@ -238,13 +304,12 @@ if (!app.requestSingleInstanceLock()) {
     try {
       // 桌面窗口内需要 bridge.js 才能搜同款/授权。Electron 可直接加载随包扩展，
       // 这样用户不必再切到浏览器页面。失败只记日志，不影响本地比价主功能。
-      let extensionLoad = 'skipped';
       try {
         const ext = await session.defaultSession.loadExtension(extensionFolder());
-        extensionLoad = `${ext.name} (${ext.id})`;
+        lastExtensionLoad = `${ext.name} (${ext.id})`;
         console.log('[今日买] 已加载内置采集扩展:', ext.name, ext.id);
       } catch (err) {
-        extensionLoad = `failed: ${err instanceof Error ? err.message : String(err)}`;
+        lastExtensionLoad = `failed: ${err instanceof Error ? err.message : String(err)}`;
         console.error('[今日买] 内置采集扩展加载失败:', err);
       }
 
@@ -259,56 +324,11 @@ if (!app.requestSingleInstanceLock()) {
       // 移除 Electron 默认的 File/Edit/View/Window/Help 菜单栏（Windows/Linux）
       Menu.setApplicationMenu(null);
 
-      mainWindow = new BrowserWindow({
-        width: 1280,
-        height: 840,
-        title: '今日买',
-        show: !SMOKE,
-        webPreferences: {
-          nodeIntegration: false,
-          contextIsolation: true,
-          sandbox: true,
-          preload: path.join(__dirname, 'preload.cjs'),
-        },
-      });
-      mainWindow.on('closed', () => {
-        mainWindow = null;
-      });
-      mainWindow.webContents.on('did-finish-load', () => {
-        // Windows 下页面 <title> 会覆盖窗口标题，强制设回应用名
-        mainWindow?.setTitle('今日买');
-        void (async () => {
-          let probe: { visible?: boolean; onboarded?: string | null } = {};
-          try {
-            // React 挂载是异步的，轮询等待首次渲染提交到 DOM
-            probe = (await mainWindow?.webContents.executeJavaScript(`
-              new Promise(function (resolve) {
-                var n = 0;
-                function check() {
-                  var el = document.querySelector('[aria-label="首次启动引导"]');
-                  if (el) return resolve({ visible: true, onboarded: localStorage.getItem('pl_onboarded_v1') });
-                  if (++n > 20) return resolve({ visible: false, onboarded: localStorage.getItem('pl_onboarded_v1') });
-                  setTimeout(check, 100);
-                }
-                check();
-              })
-            `)) as { visible?: boolean; onboarded?: string | null };
-          } catch {
-            /* 页面尚未就绪时忽略 */
-          }
-          writeRuntimeState(true, {
-            onboardingVisible: Boolean(probe.visible),
-            onboardedBefore: probe.onboarded ?? null,
-            extensionLoad,
-          });
-          if (SMOKE) mainWindow?.close();
-        })();
-      });
-
-      writeRuntimeState(false, { extensionLoad });
+      const win = createMainWindow();
+      writeRuntimeState(false, { extensionLoad: lastExtensionLoad });
       // 必须走同源 HTTP，不能用 file://：同源 Cookie 配对、Host/CORS 白名单、
       // 以及 bridge.js 的应用 Origin 判断都依赖 http://127.0.0.1:<port>
-      await mainWindow.loadURL(`http://127.0.0.1:${running.port}/`);
+      await win.loadURL(`http://127.0.0.1:${running.port}/`);
     } catch (err) {
       console.error('今日买启动失败', err);
       await shutdown();

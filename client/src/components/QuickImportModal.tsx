@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Wand2, X } from 'lucide-react';
 import { api } from '../api';
 import type { GroupSummary, Platform, PlatformOffer } from '@shared/types';
@@ -58,22 +58,25 @@ export function QuickImportModal({
   const [submitting, setSubmitting] = useState(false);
   const [hint, setHint] = useState('');
   const [sourceTag, setSourceTag] = useState<ImportPrefill['source']>('manual');
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
 
   useEffect(() => {
     if (!open) return;
     setHint('');
     const p = prefill ?? {};
+    const curGroups = groupsRef.current;
     setSourceTag(p.source ?? 'manual');
     setRawText(p.rawText ?? '');
     if (p.targetGroupId) {
       setMode('existing');
       setGroupId(p.targetGroupId);
-    } else if (groups.length > 0 && p.source === 'bookmarklet') {
+    } else if (curGroups.length > 0 && p.source === 'bookmarklet') {
       setMode('new');
-      setGroupId(groups[0].id);
+      setGroupId(curGroups[0].id);
     } else {
       setMode('new');
-      setGroupId(groups[0]?.id ?? '');
+      setGroupId(curGroups[0]?.id ?? '');
     }
 
     setPlatform(p.platform ?? 'jd');
@@ -92,11 +95,11 @@ export function QuickImportModal({
     setIsOfficial(Boolean(p.shopName && /自营|官方|旗舰/.test(p.shopName)));
 
     if (p.rawText && !p.title) {
-      void runParse(p.rawText);
+      void runParse(p.rawText, true);
     }
-  }, [open, prefill, groups]);
+  }, [open, prefill]);
 
-  const runParse = async (textToParse: string) => {
+  const runParse = async (textToParse: string, replaceGroupName = false) => {
     const clean = textToParse.trim();
     if (!clean) return;
     setParsing(true);
@@ -107,7 +110,7 @@ export function QuickImportModal({
       if (parsed.url) setUrl(parsed.url);
       if (parsed.title) {
         setTitle(parsed.title);
-        if (!groupName) setGroupName(parsed.title);
+        setGroupName((prev) => (replaceGroupName || !prev ? parsed.title : prev));
       }
       if (parsed.shopName) setShopName(parsed.shopName);
       if (parsed.price !== null) setListPrice(String(parsed.price));

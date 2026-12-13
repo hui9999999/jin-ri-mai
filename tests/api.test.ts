@@ -1290,3 +1290,51 @@ test('API passive-sync blocks SKU mismatch/unbound overwrites and supports switc
     db.close();
   }
 });
+
+test('importBackup replace preserves existing API secrets when backup is masked, and mergeGroupInto preserves shipment and ai_sessions', () => {
+  const db = new PriceLedgerDB(':memory:');
+  try {
+    db.updateSettings({
+      llmApiKey: 'sk-keep-llm',
+      webSearchApiKey: 'sk-keep-search',
+      logisticsApiKey: 'sk-keep-logistics',
+      userCity: '上海',
+    });
+
+    const sanitizedBackup = db.exportBackup(false);
+    // Change userCity in backup and verify replace keeps existing secrets
+    sanitizedBackup.tables.settings = sanitizedBackup.tables.settings.map((row) =>
+      row.key === 'userCity' ? { ...row, value: '杭州' } : row
+    );
+    db.importBackup(sanitizedBackup, 'replace');
+
+    const afterImport = db.getSettings();
+    assert.equal(afterImport.userCity, '杭州');
+    assert.equal(afterImport.llmApiKey, 'sk-keep-llm');
+    assert.equal(afterImport.webSearchApiKey, 'sk-keep-search');
+    assert.equal(afterImport.logisticsApiKey, 'sk-keep-logistics');
+
+    // mergeGroupInto preserves shipment from source when target has none, and repoints ai_sessions
+    const src = db.createGroup({ name: '源商品组' });
+    const dst = db.createGroup({ name: '目标商品组' });
+    db.upsertShipment(src.id, {
+      platform: 'jd',
+      trackingNo: 'JD0011223344',
+      carrierCode: 'jd',
+      carrierName: '京东物流',
+      status: 'in_transit',
+    });
+    const sess = db.createAiSession({ title: '源会话', boundGroupId: src.id });
+
+    db.mergeGroupInto(src.id, dst.id);
+
+    const movedShipment = db.getShipmentByGroupId(dst.id);
+    assert.ok(movedShipment, '源组的物流记录应迁移到目标组');
+    assert.equal(movedShipment.trackingNo, 'JD0011223344');
+
+    const movedSession = db.getAiSession(sess.id);
+    assert.equal(movedSession?.boundGroupId, dst.id);
+  } finally {
+    db.close();
+  }
+});

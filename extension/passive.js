@@ -286,37 +286,46 @@
       if (state.actionLoading) return;
       state.actionLoading = true;
       renderPill();
-      chrome.runtime.sendMessage(
-        {
-          type: 'PASSIVE_SYNC_ACTION',
-          payload: {
-            mode: actionMode,
-            targetOfferId: sync.offerId || undefined,
-            targetGroupId: sync.groupId || undefined,
-            platform: detail.platform,
-            shopName: detail.shopName,
-            title: detail.title,
-            url: detail.url || location.href,
-            skuLabel: detail.skuLabel,
-            skuGroups: detail.skuGroups,
-            skuOptions: detail.skuOptions,
-            listPrice: detail.price,
-            imageUrl: detail.imageUrl,
-            isOfficial: detail.isOfficial,
+      try {
+        chrome.runtime.sendMessage(
+          {
+            type: 'PASSIVE_SYNC_ACTION',
+            payload: {
+              mode: actionMode,
+              targetOfferId: sync.offerId || undefined,
+              targetGroupId: sync.groupId || undefined,
+              platform: detail.platform,
+              shopName: detail.shopName,
+              title: detail.title,
+              url: detail.url || location.href,
+              skuLabel: detail.skuLabel,
+              skuGroups: detail.skuGroups,
+              skuOptions: detail.skuOptions,
+              listPrice: detail.price,
+              imageUrl: detail.imageUrl,
+              isOfficial: detail.isOfficial,
+            },
           },
-        },
-        function (res) {
-          state.actionLoading = false;
-          if (res && res.ok && res.sync) {
-            state.latestResp.sync = res.sync;
-            state.lastSignature = '';
-            renderPill();
-            scheduleCollapse();
-          } else {
-            renderPill();
+          function (res) {
+            state.actionLoading = false;
+            if (chrome.runtime.lastError) {
+              renderPill();
+              return;
+            }
+            if (res && res.ok && res.sync) {
+              state.latestResp.sync = res.sync;
+              state.lastSignature = '';
+              renderPill();
+              scheduleCollapse();
+            } else {
+              renderPill();
+            }
           }
-        }
-      );
+        );
+      } catch (_err) {
+        state.actionLoading = false;
+        renderPill();
+      }
     };
 
     var switchBtn = root.getElementById('plSwitchSkuBtn');
@@ -342,42 +351,51 @@
         state.ingesting = true;
         renderPill();
 
-        chrome.runtime.sendMessage(
-          {
-            type: 'PASSIVE_INGEST',
-            payload: {
-              groupId: chosenGroupId || undefined,
-              groupName: !chosenGroupId ? String(detail.title || document.title).slice(0, 80) : undefined,
-              platform: detail.platform,
-              shopName: detail.shopName,
-              title: detail.title,
-              url: detail.url || location.href,
-              skuLabel: detail.skuLabel,
-              skuGroups: detail.skuGroups,
-              skuOptions: detail.skuOptions,
-              listPrice: detail.price,
-              imageUrl: detail.imageUrl,
-              isOfficial: detail.isOfficial,
+        try {
+          chrome.runtime.sendMessage(
+            {
+              type: 'PASSIVE_INGEST',
+              payload: {
+                groupId: chosenGroupId || undefined,
+                groupName: !chosenGroupId ? String(detail.title || document.title).slice(0, 80) : undefined,
+                platform: detail.platform,
+                shopName: detail.shopName,
+                title: detail.title,
+                url: detail.url || location.href,
+                skuLabel: detail.skuLabel,
+                skuGroups: detail.skuGroups,
+                skuOptions: detail.skuOptions,
+                listPrice: detail.price,
+                imageUrl: detail.imageUrl,
+                isOfficial: detail.isOfficial,
+              },
             },
-          },
-          function (res) {
-            state.ingesting = false;
-            if (res && res.ok) {
-              state.popoverOpen = false;
-              state.latestResp.sync = {
-                matched: true,
-                action: res.action || 'created',
-                groupId: res.group ? res.group.id : '',
-                groupName: res.group ? res.group.name : '',
-                priceDiff: 0,
-              };
-              renderPill();
-              scheduleCollapse();
-            } else {
-              renderPill();
+            function (res) {
+              state.ingesting = false;
+              if (chrome.runtime.lastError) {
+                renderPill();
+                return;
+              }
+              if (res && res.ok) {
+                state.popoverOpen = false;
+                state.latestResp.sync = {
+                  matched: true,
+                  action: res.action || 'created',
+                  groupId: res.group ? res.group.id : '',
+                  groupName: res.group ? res.group.name : '',
+                  priceDiff: 0,
+                };
+                renderPill();
+                scheduleCollapse();
+              } else {
+                renderPill();
+              }
             }
-          }
-        );
+          );
+        } catch (_err) {
+          state.ingesting = false;
+          renderPill();
+        }
       });
     }
   }

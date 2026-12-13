@@ -116,17 +116,17 @@ export function calculateNetPrice(
   const efThreshold = Number(rules.everyFullThreshold) || 0;
   const efMinus = Number(rules.everyFullMinus) || 0;
   if (efThreshold > 0 && efMinus > 0 && orderSubtotal > 0) {
-    if (orderSubtotal >= efThreshold) {
+    if (rules.allowCoudanProrate) {
+      everyFullDiscount = round2((orderSubtotal / efThreshold) * efMinus);
+      promoSteps.push({
+        label: `凑单分摊每满${efThreshold}减${efMinus}`,
+        amount: -everyFullDiscount,
+      });
+    } else if (orderSubtotal >= efThreshold) {
       const times = Math.floor(orderSubtotal / efThreshold);
       everyFullDiscount = round2(times * efMinus);
       promoSteps.push({
         label: `每满${efThreshold}减${efMinus} (×${times})`,
-        amount: -everyFullDiscount,
-      });
-    } else if (rules.allowCoudanProrate) {
-      everyFullDiscount = round2((orderSubtotal / efThreshold) * efMinus);
-      promoSteps.push({
-        label: `凑单分摊每满${efThreshold}减${efMinus}`,
         amount: -everyFullDiscount,
       });
     }

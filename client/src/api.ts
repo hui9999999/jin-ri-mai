@@ -36,7 +36,7 @@ const CONFIRM = 'PL_CONFIRM';
 export const MASKED_SECRET = '********';
 
 export function isMaskedSecretInput(value: string | undefined | null): boolean {
-  return !value || value === MASKED_SECRET || /^\*+$/.test(value);
+  return Boolean(value && (value === MASKED_SECRET || /^\*+$/.test(value)));
 }
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {

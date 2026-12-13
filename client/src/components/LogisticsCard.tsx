@@ -22,6 +22,7 @@ import {
 import { LogisticsSummaryTable } from './LogisticsSummaryTable';
 
 interface LogisticsCardProps {
+  groupId: string;
   groupName: string;
   purchasedPlatform: Platform | null;
   shipment: ShipmentRecord | null;
@@ -55,6 +56,7 @@ function getStatusPillClass(status: LogisticsStatus, isStalled: boolean): string
 }
 
 export function LogisticsCard({
+  groupId,
   groupName,
   purchasedPlatform,
   shipment,
@@ -88,7 +90,7 @@ export function LogisticsCard({
     setLatestTrace(shipment?.latestTrace ?? '');
     setEditing(false);
     setTracesExpanded(false);
-  }, [shipment?.id, shipment?.trackingNo, shipment?.status, shipment?.updatedAt]);
+  }, [groupId, shipment?.id, shipment?.trackingNo, shipment?.status, shipment?.updatedAt]);
 
   const effectivePlatform: Platform =
     shipment?.platform || purchasedPlatform || 'jd';

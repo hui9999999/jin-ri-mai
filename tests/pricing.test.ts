@@ -147,6 +147,19 @@ test('calculateNetPrice evaluates promoRules: everyFull, coudan prorate, 88VIP, 
   );
   assert.equal(coudan.netPrice, 125);
 
+  // Coudan prorate when above threshold (450 * 50/300 = 75 off -> 375)
+  const coudanAbove = calculateNetPrice(
+    makeOffer({
+      listPrice: 450,
+      promoRules: {
+        everyFullThreshold: 300,
+        everyFullMinus: 50,
+        allowCoudanProrate: true,
+      },
+    })
+  );
+  assert.equal(coudanAbove.netPrice, 375);
+
   // Multi-buy bundle: buy 2 at 80% off
   const bundle = calculateNetPrice(
     makeOffer({

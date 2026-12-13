@@ -32,13 +32,28 @@ var MAX_SEARCH_CACHE = 35;
 var MAX_DETAIL_CACHE = 80;
 var MAX_SKU_CACHE = 120;
 
+var FG_TABS_SESSION_KEY = 'pl_opened_fg_tabs_v1';
+
 var internalBackgroundTabIds = new Set();
 var openedForegroundSearchTabIds = new Set();
+
+function persistOpenedForegroundTabs() {
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) {
+    var obj = {};
+    obj[FG_TABS_SESSION_KEY] = Array.from(openedForegroundSearchTabIds);
+    try {
+      var p = chrome.storage.session.set(obj);
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    } catch (_e) {}
+  }
+}
 
 if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.onRemoved) {
   chrome.tabs.onRemoved.addListener(function (tabId) {
     internalBackgroundTabIds.delete(tabId);
-    openedForegroundSearchTabIds.delete(tabId);
+    if (openedForegroundSearchTabIds.delete(tabId)) {
+      persistOpenedForegroundTabs();
+    }
   });
 }
 
@@ -296,6 +311,20 @@ async function ensureStateLoaded() {
           if (res && typeof res[PAIRED_ORIGIN_KEY] === 'string') {
             pairedOriginCache = res[PAIRED_ORIGIN_KEY].trim();
           }
+          if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session) {
+            try {
+              chrome.storage.session.get([FG_TABS_SESSION_KEY], function (sRes) {
+                var arr = sRes && sRes[FG_TABS_SESSION_KEY];
+                if (Array.isArray(arr)) {
+                  arr.forEach(function (id) {
+                    if (typeof id === 'number') openedForegroundSearchTabIds.add(id);
+                  });
+                }
+                resolve();
+              });
+              return;
+            } catch (_e) {}
+          }
           resolve();
         }
       );
@@ -323,12 +352,21 @@ function scheduleCachePersist() {
   }, 400);
 }
 
+function isTargetAppTabUrl(tabUrl) {
+  var o = originOf(tabUrl);
+  if (!o) return false;
+  if (pairedOriginCache && o === pairedOriginCache) return true;
+  if (serverOriginCache && o === originOf(serverOriginCache)) return true;
+  return false;
+}
+
 function broadcastToAppTabs(type, payload) {
   if (!chrome.tabs || !chrome.tabs.query) return;
+  if (!pairedOriginCache && !serverOriginCache) return;
   chrome.tabs.query({ url: ['http://localhost/*', 'http://127.0.0.1/*'] }, function (tabs) {
     if (!tabs) return;
     for (var i = 0; i < tabs.length; i++) {
-      if (tabs[i] && tabs[i].id) {
+      if (tabs[i] && tabs[i].id && isTargetAppTabUrl(tabs[i].url)) {
         chrome.tabs.sendMessage(tabs[i].id, { type: type, payload: payload }).catch(function () {});
       }
     }
@@ -1579,225 +1617,292 @@ async function handlePassiveIngest(payload) {
 
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (!msg || !msg.type) return false;
-  if (!isTrustedSender(sender, msg.type)) {
-    sendResponse({ ok: false, error: '拒绝来自非授信页面的请求' });
-    return false;
-  }
-
-  if (msg.type === 'SET_AUTH_TOKEN') {
-    // 页面 origin 由浏览器通过 sender 提供，页面不可伪造；它成为消息来源白名单的信任锚
-    var pageOrigin = originOf(senderUrl(sender));
-    if (!isAppOriginUrl(pageOrigin)) {
-      sendResponse({ ok: false, error: '仅允许本地回环主界面完成扩展授权' });
-      return false;
-    }
-    var incomingToken = String((msg.payload && msg.payload.token) || '').trim();
-    if (!incomingToken || incomingToken.length < 32) {
-      sendResponse({ ok: false, error: '授权凭证无效' });
-      return false;
-    }
-    // 服务地址同样必须是回环，防止页面把扩展采集数据指向外部服务器
-    var incomingOrigin = String((msg.payload && msg.payload.origin) || '')
-      .trim()
-      .replace(/\/+$/, '');
-    if (!isAppOriginUrl(incomingOrigin)) {
-      sendResponse({ ok: false, error: '服务地址必须是本地回环地址' });
-      return false;
-    }
-
-    authTokenCache = incomingToken;
-    serverOriginCache = normalizeServerOrigin(incomingOrigin);
-    pairedOriginCache = pageOrigin;
-    var pairObj = {};
-    pairObj[AUTH_TOKEN_KEY] = incomingToken;
-    pairObj[SERVER_ORIGIN_KEY] = serverOriginCache;
-    pairObj[PAIRED_ORIGIN_KEY] = pairedOriginCache;
-    chrome.storage.local.set(pairObj);
-    sendResponse({
-      ok: true,
-      origin: serverOriginCache,
-      pairedOrigin: pairedOriginCache,
-    });
-    return false;
-  }
 
   if (msg.type === 'PING') {
+    if (!isTrustedSender(sender, 'PING')) {
+      sendResponse({ ok: false, error: '拒绝来自非授信页面的请求' });
+      return false;
+    }
     sendResponse({ ok: true, version: EXT_VERSION });
     return false;
   }
 
-  if (msg.type === 'GET_PLATFORM_STATUS') {
-    ensureStateLoaded().then(function () {
-      sendResponse({
-        ok: true,
-        platforms: getEffectiveHealthSnapshot(),
-        passiveSyncEnabled: passiveSyncEnabled,
-        cacheStats: getCacheStats(),
-      });
-    });
-    return true;
-  }
+  // MV3 Service Worker 休眠冷启动后 pairedOriginCache 等尚未加载，必须先 ensureStateLoaded() 再校验发送方
+  ensureStateLoaded()
+    .then(async function () {
+      if (!isTrustedSender(sender, msg.type)) {
+        sendResponse({ ok: false, error: '拒绝来自非授信页面的请求' });
+        return;
+      }
 
-  if (msg.type === 'RESET_PLATFORM_STATUS') {
-    var targetPlat = (msg.payload && msg.payload.platform) || 'all';
-    ensureStateLoaded().then(function () {
-      resetPlatformHealth(targetPlat);
-      sendResponse({
-        ok: true,
-        platforms: getEffectiveHealthSnapshot(),
-        passiveSyncEnabled: passiveSyncEnabled,
-        cacheStats: getCacheStats(),
-      });
-    });
-    return true;
-  }
+      if (msg.type === 'SET_AUTH_TOKEN') {
+        var rawUrl = senderUrl(sender);
+        var isExtPopup = !rawUrl || rawUrl.indexOf('chrome-extension://') === 0;
+        var pageOrigin = originOf(rawUrl);
+        if (!isExtPopup && !isAppOriginUrl(pageOrigin)) {
+          sendResponse({ ok: false, error: '仅允许本地回环主界面完成扩展授权' });
+          return;
+        }
+        var incomingToken = String((msg.payload && msg.payload.token) || '').trim();
+        if (!incomingToken || incomingToken.length < 32) {
+          sendResponse({ ok: false, error: '授权凭证无效' });
+          return;
+        }
+        var incomingOrigin = String((msg.payload && msg.payload.origin) || '')
+          .trim()
+          .replace(/\/+$/, '');
+        if (!isAppOriginUrl(incomingOrigin)) {
+          sendResponse({ ok: false, error: '服务地址必须是本地回环地址' });
+          return;
+        }
+        var normalizedIncomingOrigin = normalizeServerOrigin(incomingOrigin);
 
-  if (msg.type === 'SET_PASSIVE_SYNC') {
-    var nextEnabled = Boolean(msg.payload && msg.payload.enabled);
-    ensureStateLoaded().then(function () {
-      passiveSyncEnabled = nextEnabled;
-      var obj = {};
-      obj[PASSIVE_ENABLED_KEY] = nextEnabled;
-      chrome.storage.local.set(obj);
-      broadcastPlatformStatus();
-      sendResponse({
-        ok: true,
-        platforms: getEffectiveHealthSnapshot(),
-        passiveSyncEnabled: passiveSyncEnabled,
-        cacheStats: getCacheStats(),
-      });
-    });
-    return true;
-  }
+        if (
+          !isExtPopup &&
+          pairedOriginCache &&
+          pageOrigin !== pairedOriginCache &&
+          authTokenCache &&
+          incomingToken !== authTokenCache
+        ) {
+          var oldStillAlive = false;
+          try {
+            var probeCtl = new AbortController();
+            var probeTimer = setTimeout(function () {
+              probeCtl.abort();
+            }, 2000);
+            var oldRes = await fetch(serverOriginCache + '/api/settings', {
+              method: 'GET',
+              headers: { 'X-PL-Token': authTokenCache },
+              signal: probeCtl.signal,
+            }).finally(function () {
+              clearTimeout(probeTimer);
+            });
+            if (oldRes && oldRes.ok) oldStillAlive = true;
+          } catch (_e) {}
+          if (oldStillAlive) {
+            sendResponse({
+              ok: false,
+              error: '扩展已绑定其他本地页面，如需切换请在扩展弹窗中重置授权',
+            });
+            return;
+          }
+        }
 
-  if (msg.type === 'CLEAR_EXT_CACHE') {
-    ensureStateLoaded().then(function () {
-      extCache = { search: {}, detail: {}, sku: {} };
-      var obj = {};
-      obj[CACHE_STORAGE_KEY] = extCache;
-      chrome.storage.local.set(obj);
-      broadcastPlatformStatus();
-      sendResponse({
-        ok: true,
-        platforms: getEffectiveHealthSnapshot(),
-        passiveSyncEnabled: passiveSyncEnabled,
-        cacheStats: getCacheStats(),
-      });
-    });
-    return true;
-  }
+        try {
+          var verifyCtl = new AbortController();
+          var verifyTimer = setTimeout(function () {
+            verifyCtl.abort();
+          }, 3000);
+          var verifyRes = await fetch(normalizedIncomingOrigin + '/api/settings', {
+            method: 'GET',
+            headers: { 'X-PL-Token': incomingToken },
+            signal: verifyCtl.signal,
+          }).finally(function () {
+            clearTimeout(verifyTimer);
+          });
+          if (!verifyRes || !verifyRes.ok) {
+            sendResponse({ ok: false, error: '授权凭证校验失败' });
+            return;
+          }
+        } catch (_err) {
+          sendResponse({ ok: false, error: '无法连接本地服务校验授权凭证' });
+          return;
+        }
 
-  if (msg.type === 'OPEN_FOREGROUND_TAB') {
-    var openUrl = msg.payload && msg.payload.url ? String(msg.payload.url) : '';
-    if (!openUrl) {
-      sendResponse({ ok: false, error: '缺少目标网址' });
-      return false;
-    }
-    if (
-      !isCommerceUrl(openUrl) &&
-      !isPairedOrigin(openUrl) &&
-      originOf(openUrl) !== originOf(serverOriginCache)
-    ) {
-      sendResponse({ ok: false, error: '目标网址不在允许范围内' });
-      return false;
-    }
-    chrome.tabs.create({ url: openUrl, active: true })
-      .then(function (tab) {
+        authTokenCache = incomingToken;
+        serverOriginCache = normalizedIncomingOrigin;
+        if (pageOrigin && isAppOriginUrl(pageOrigin)) {
+          pairedOriginCache = pageOrigin;
+        }
+        var pairObj = {};
+        pairObj[AUTH_TOKEN_KEY] = incomingToken;
+        pairObj[SERVER_ORIGIN_KEY] = serverOriginCache;
+        pairObj[PAIRED_ORIGIN_KEY] = pairedOriginCache;
+        chrome.storage.local.set(pairObj);
+        sendResponse({
+          ok: true,
+          origin: serverOriginCache,
+          pairedOrigin: pairedOriginCache,
+        });
+        return;
+      }
+
+      if (msg.type === 'GET_PLATFORM_STATUS') {
+        sendResponse({
+          ok: true,
+          platforms: getEffectiveHealthSnapshot(),
+          passiveSyncEnabled: passiveSyncEnabled,
+          cacheStats: getCacheStats(),
+        });
+        return;
+      }
+
+      if (msg.type === 'RESET_PLATFORM_STATUS') {
+        var targetPlat = (msg.payload && msg.payload.platform) || 'all';
+        resetPlatformHealth(targetPlat);
+        sendResponse({
+          ok: true,
+          platforms: getEffectiveHealthSnapshot(),
+          passiveSyncEnabled: passiveSyncEnabled,
+          cacheStats: getCacheStats(),
+        });
+        return;
+      }
+
+      if (msg.type === 'SET_PASSIVE_SYNC') {
+        var nextEnabled = Boolean(msg.payload && msg.payload.enabled);
+        passiveSyncEnabled = nextEnabled;
+        var passiveObj = {};
+        passiveObj[PASSIVE_ENABLED_KEY] = nextEnabled;
+        chrome.storage.local.set(passiveObj);
+        broadcastPlatformStatus();
+        sendResponse({
+          ok: true,
+          platforms: getEffectiveHealthSnapshot(),
+          passiveSyncEnabled: passiveSyncEnabled,
+          cacheStats: getCacheStats(),
+        });
+        return;
+      }
+
+      if (msg.type === 'CLEAR_EXT_CACHE') {
+        extCache = { search: {}, detail: {}, sku: {} };
+        var cacheObj = {};
+        cacheObj[CACHE_STORAGE_KEY] = extCache;
+        chrome.storage.local.set(cacheObj);
+        broadcastPlatformStatus();
+        sendResponse({
+          ok: true,
+          platforms: getEffectiveHealthSnapshot(),
+          passiveSyncEnabled: passiveSyncEnabled,
+          cacheStats: getCacheStats(),
+        });
+        return;
+      }
+
+      if (msg.type === 'OPEN_FOREGROUND_TAB') {
+        var openUrl = msg.payload && msg.payload.url ? String(msg.payload.url) : '';
+        if (!openUrl) {
+          sendResponse({ ok: false, error: '缺少目标网址' });
+          return;
+        }
+        if (
+          !isCommerceUrl(openUrl) &&
+          !isPairedOrigin(openUrl) &&
+          originOf(openUrl) !== originOf(serverOriginCache)
+        ) {
+          sendResponse({ ok: false, error: '目标网址不在允许范围内' });
+          return;
+        }
+        var tab = await chrome.tabs.create({ url: openUrl, active: true });
         if (tab && tab.id) {
           openedForegroundSearchTabIds.add(tab.id);
+          persistOpenedForegroundTabs();
         }
         sendResponse({ ok: true, tabId: tab && tab.id ? tab.id : null });
-      })
-      .catch(function (err) {
-        sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-      });
-    return true;
-  }
+        return;
+      }
 
-  if (msg.type === 'FOCUS_APP_TAB') {
-    var appOrigin = serverOriginCache || DEFAULT_SERVER_ORIGIN;
-    chrome.tabs.query({ url: ['http://localhost/*', 'http://127.0.0.1/*'] })
-      .then(function (tabs) {
-        if (tabs && tabs.length > 0 && tabs[0] && tabs[0].id) {
-          var targetTab = tabs[0];
-          return chrome.tabs.update(targetTab.id, { active: true }).then(function () {
-            if (targetTab.windowId && chrome.windows && chrome.windows.update) {
-              return chrome.windows.update(targetTab.windowId, { focused: true }).catch(function () {});
+      if (msg.type === 'FOCUS_APP_TAB') {
+        var appOrigin = pairedOriginCache || serverOriginCache || DEFAULT_SERVER_ORIGIN;
+        var tabs = await chrome.tabs.query({ url: ['http://localhost/*', 'http://127.0.0.1/*'] });
+        var targetTab = null;
+        if (tabs && tabs.length > 0) {
+          for (var ti = 0; ti < tabs.length; ti++) {
+            if (tabs[ti] && tabs[ti].id && isTargetAppTabUrl(tabs[ti].url)) {
+              targetTab = tabs[ti];
+              break;
             }
-          });
+          }
         }
-        return chrome.tabs.create({ url: appOrigin, active: true });
-      })
-      .then(function () {
+        if (targetTab && targetTab.id) {
+          await chrome.tabs.update(targetTab.id, { active: true });
+          if (targetTab.windowId && chrome.windows && chrome.windows.update) {
+            await chrome.windows.update(targetTab.windowId, { focused: true }).catch(function () {});
+          }
+        } else {
+          await chrome.tabs.create({ url: appOrigin, active: true });
+        }
         sendResponse({ ok: true });
-      })
-      .catch(function (err) {
-        sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-      });
-    return true;
-  }
+        return;
+      }
 
-  if (msg.type === 'PASSIVE_SEARCH_READY') {
-    handlePassiveSearchReady(msg.payload || {}, sender && sender.tab ? sender.tab : null)
-      .then(function (res) {
-        sendResponse(res);
-      })
-      .catch(function (err) {
-        sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-      });
-    return true;
-  }
+      if (msg.type === 'PASSIVE_SEARCH_READY') {
+        sendResponse(
+          await handlePassiveSearchReady(msg.payload || {}, sender && sender.tab ? sender.tab : null)
+        );
+        return;
+      }
 
-  if (msg.type === 'PASSIVE_PAGE_READY') {
-    handlePassivePageReady(sender && sender.tab ? sender.tab : null)
-      .then(function (res) {
-        sendResponse(res);
-      })
-      .catch(function (err) {
-        sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-      });
-    return true;
-  }
+      if (msg.type === 'PASSIVE_PAGE_READY') {
+        sendResponse(
+          await handlePassivePageReady(sender && sender.tab ? sender.tab : null)
+        );
+        return;
+      }
 
-  if (msg.type === 'PASSIVE_INGEST') {
-    handlePassiveIngest(msg.payload || {})
-      .then(function (res) {
-        sendResponse(res);
-      })
-      .catch(function (err) {
-        sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-      });
-    return true;
-  }
+      if (msg.type === 'PASSIVE_INGEST') {
+        sendResponse(await handlePassiveIngest(msg.payload || {}));
+        return;
+      }
 
-  if (msg.type === 'PASSIVE_SYNC_ACTION') {
-    handlePassiveSyncAction(msg.payload || {})
-      .then(function (res) {
-        sendResponse(res);
-      })
-      .catch(function (err) {
-        sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-      });
-    return true;
-  }
+      if (msg.type === 'PASSIVE_SYNC_ACTION') {
+        sendResponse(await handlePassiveSyncAction(msg.payload || {}));
+        return;
+      }
 
-  if (msg.type === 'PASSIVE_LOGISTICS_READY') {
-    handlePassiveLogisticsReady(msg.payload || {}, sender && sender.tab ? sender.tab : null)
-      .then(function (res) {
-        sendResponse(res);
-      })
-      .catch(function (err) {
-        sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-      });
-    return true;
-  }
+      if (msg.type === 'PASSIVE_LOGISTICS_READY') {
+        sendResponse(
+          await handlePassiveLogisticsReady(msg.payload || {}, sender && sender.tab ? sender.tab : null)
+        );
+        return;
+      }
 
-  if (msg.type === 'SYNC_OPEN_ORDER_TABS') {
-    handleSyncOpenOrderTabs()
-      .then(function (res) {
-        sendResponse(res);
-      })
-      .catch(function (err) {
+      if (msg.type === 'SYNC_OPEN_ORDER_TABS') {
+        sendResponse(await handleSyncOpenOrderTabs());
+        return;
+      }
+
+      if (msg.type === 'SEARCH_PLATFORMS') {
+        var keyword = (msg.payload && msg.payload.keyword) || '';
+        var platforms = (msg.payload && msg.payload.platforms) || ['jd', 'taobao', 'pdd'];
+        var forceSearch = Boolean(msg.payload && msg.payload.force);
+        var results = await Promise.all(
+          platforms.map(function (p) {
+            return searchSinglePlatform(p, keyword, forceSearch);
+          })
+        );
+        sendResponse({ ok: true, results: results });
+        return;
+      }
+
+      if (msg.type === 'FETCH_DETAIL') {
+        var targetUrl = (msg.payload && msg.payload.url) || '';
+        var forceDetail = Boolean(msg.payload && msg.payload.force);
+        sendResponse(await fetchDetailInBackground(targetUrl, forceDetail));
+        return;
+      }
+
+      if (msg.type === 'FETCH_SKUS') {
+        var skuTargetUrl = (msg.payload && msg.payload.url) || '';
+        var forceSkus = Boolean(msg.payload && msg.payload.force);
+        var skuSource = (msg.payload && msg.payload.source) || 'manual';
+        sendResponse(await fetchSkusInBackground(skuTargetUrl, forceSkus, skuSource));
+        return;
+      }
+
+      if (msg.type === 'SELECT_SKU') {
+        var p = msg.payload || {};
+        sendResponse(
+          await selectSkuInBackground(p.url || '', p.platform || '', p.label || '', p.skuId || '', p.selections)
+        );
+        return;
+      }
+
+      sendResponse({ ok: false, error: '未知消息类型' });
+    })
+    .catch(function (err) {
+      if (msg.type === 'SYNC_OPEN_ORDER_TABS') {
         sendResponse({
           ok: false,
           openOrderTabCount: 0,
@@ -1807,73 +1912,19 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
           updatedGroups: [],
           error: err && err.message ? err.message : String(err),
         });
-      });
-    return true;
-  }
-
-  if (msg.type === 'SEARCH_PLATFORMS') {
-    var keyword = (msg.payload && msg.payload.keyword) || '';
-    var platforms = (msg.payload && msg.payload.platforms) || ['jd', 'taobao', 'pdd'];
-    var forceSearch = Boolean(msg.payload && msg.payload.force);
-    Promise.all(
-      platforms.map(function (p) {
-        return searchSinglePlatform(p, keyword, forceSearch);
-      })
-    )
-      .then(function (results) {
-        sendResponse({ ok: true, results: results });
-      })
-      .catch(function (err) {
-        sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-      });
-    return true;
-  }
-
-  if (msg.type === 'FETCH_DETAIL') {
-    var targetUrl = (msg.payload && msg.payload.url) || '';
-    var forceDetail = Boolean(msg.payload && msg.payload.force);
-    fetchDetailInBackground(targetUrl, forceDetail)
-      .then(function (detail) {
-        sendResponse(detail);
-      })
-      .catch(function (err) {
-        sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-      });
-    return true;
-  }
-
-  if (msg.type === 'FETCH_SKUS') {
-    var skuTargetUrl = (msg.payload && msg.payload.url) || '';
-    var forceSkus = Boolean(msg.payload && msg.payload.force);
-    var skuSource = (msg.payload && msg.payload.source) || 'manual';
-    fetchSkusInBackground(skuTargetUrl, forceSkus, skuSource)
-      .then(function (skuRes) {
-        sendResponse(skuRes);
-      })
-      .catch(function (err) {
+      } else if (msg.type === 'FETCH_SKUS') {
         sendResponse({
           ok: false,
           error: err && err.message ? err.message : String(err),
           groups: [],
           options: [],
         });
-      });
-    return true;
-  }
-
-  if (msg.type === 'SELECT_SKU') {
-    var p = msg.payload || {};
-    selectSkuInBackground(p.url || '', p.platform || '', p.label || '', p.skuId || '', p.selections)
-      .then(function (selRes) {
-        sendResponse(selRes);
-      })
-      .catch(function (err) {
+      } else {
         sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
-      });
-    return true;
-  }
+      }
+    });
 
-  return false;
+  return true;
 });
 
 chrome.storage.onChanged.addListener(function (changes, areaName) {

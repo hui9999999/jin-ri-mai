@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio';
 import { detectPlatformFromText } from '../../shared/parser.js';
-import { safeFetch } from '../security.js';
+import { readTextLimited, safeFetch } from '../security.js';
 import type { SmzdmDeal } from '../../shared/types.js';
 import type { SearchDealsResult } from './types.js';
 
@@ -34,7 +34,7 @@ export async function searchSmzdmDeals(keyword: string, limit = 16): Promise<Sea
           Referer: 'https://www.smzdm.com/',
         },
       },
-      { allowLocal: true, timeoutMs: 8000 }
+      { allowLocal: false, timeoutMs: 8000 }
     );
 
     if (!res.ok) {
@@ -45,7 +45,7 @@ export async function searchSmzdmDeals(keyword: string, limit = 16): Promise<Sea
       };
     }
 
-    const html = await res.text();
+    const html = await readTextLimited(res, 2 * 1024 * 1024);
     const $ = cheerio.load(html);
     const items: SmzdmDeal[] = [];
 

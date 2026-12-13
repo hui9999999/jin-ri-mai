@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import dns from 'node:dns';
+import net from 'node:net';
 import type { Express, Request } from 'express';
 import cors from 'cors';
 
@@ -198,9 +200,10 @@ export function installSecurity(app: Express, sec: ResolvedSecurity): void {
     next();
   });
 
-  // 4. 同源网页无感配对：下发 HttpOnly Cookie
+  // 4. 同源网页无感配对：下发 HttpOnly Cookie（若已有 cookie 与当前 token 不一致则刷新）
   app.use((req, res, next) => {
-    if (readCookie(req, AUTH_COOKIE)) {
+    const existingCookie = readCookie(req, AUTH_COOKIE);
+    if (existingCookie && timingSafeEqualStr(existingCookie, sec.token)) {
       next();
       return;
     }
@@ -235,7 +238,7 @@ export function installSecurity(app: Express, sec: ResolvedSecurity): void {
   });
 }
 
-const PRIVATE_HOST_PATTERNS = [
+const PRIVATE_IPV4_PATTERNS = [
   /^127\./,
   /^10\./,
   /^172\.(1[6-9]|2\d|3[01])\./,
@@ -243,10 +246,63 @@ const PRIVATE_HOST_PATTERNS = [
   /^169\.254\./,
   /^0\./,
   /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
-  /^localhost$/i,
-  /^::1$/,
-  /^metadata\.google\.internal$/i,
 ];
+
+function isPrivateIpv4(ip: string): boolean {
+  return PRIVATE_IPV4_PATTERNS.some((re) => re.test(ip));
+}
+
+function hexWordsToIpv4(hiHex: string, loHex: string): string {
+  const hi = Number.parseInt(hiHex, 16);
+  const lo = Number.parseInt(loHex, 16);
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
+
+export function isPrivateIpOrHost(host: string): boolean {
+  const clean = host.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (!clean) return true;
+  if (
+    clean === 'localhost' ||
+    clean.endsWith('.localhost') ||
+    clean === 'metadata.google.internal'
+  ) {
+    return true;
+  }
+  if (net.isIPv4(clean)) {
+    return isPrivateIpv4(clean);
+  }
+  if (net.isIPv6(clean)) {
+    if (
+      clean === '::1' ||
+      clean === '::' ||
+      /^0{1,4}(:0{1,4}){6}:0{0,3}[01]$/.test(clean)
+    ) {
+      return true;
+    }
+    // Unique local (fc00::/7) and link-local (fe80::/10)
+    if (/^f[cd][0-9a-f]{2}:/.test(clean) || /^fe[89ab][0-9a-f]:/.test(clean)) {
+      return true;
+    }
+    // IPv4-mapped IPv6 (::ffff:127.0.0.1 / ::ffff:7f00:1 / 0:0:0:0:0:ffff:7f00:1)
+    const mappedDot = clean.match(/^(?:(?:0{1,4}:){5}|::)ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+    if (mappedDot) {
+      return isPrivateIpv4(mappedDot[1]);
+    }
+    const mappedHex = clean.match(
+      /^(?:(?:0{1,4}:){5}|::)ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/
+    );
+    if (mappedHex) {
+      return isPrivateIpv4(hexWordsToIpv4(mappedHex[1], mappedHex[2]));
+    }
+    // Deprecated IPv4-compatible IPv6 (::7f00:1)
+    const compatHex = clean.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (compatHex) {
+      return isPrivateIpv4(hexWordsToIpv4(compatHex[1], compatHex[2]));
+    }
+    return false;
+  }
+  return isPrivateIpv4(clean);
+}
 
 export interface SafeFetchOptions {
   /** 允许 http://localhost（本地 Ollama 等），其余一律 https */
@@ -268,18 +324,41 @@ export function assertSafeExternalUrl(raw: string, opts: SafeFetchOptions = {}):
   if (url.protocol !== 'https:' && !(opts.allowLocal && url.protocol === 'http:')) {
     throw new Error('仅允许 HTTPS 外部地址');
   }
+  const h = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (opts.allowLocal && url.protocol === 'http:') {
-    const h = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     if (h !== 'localhost' && h !== '127.0.0.1' && h !== '::1') {
       throw new Error('HTTP 仅允许本机地址');
     }
     return url;
   }
-  const h = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (PRIVATE_HOST_PATTERNS.some((re) => re.test(h))) {
+  if (isPrivateIpOrHost(h)) {
     throw new Error('禁止访问内网或本机地址');
   }
   return url;
+}
+
+function combineAbortSignals(a: AbortSignal, b: AbortSignal): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  if (typeof AbortSignal.any === 'function') {
+    return { signal: AbortSignal.any([a, b]), cleanup: () => {} };
+  }
+  const combo = new AbortController();
+  const onAbort = () => combo.abort();
+  if (a.aborted || b.aborted) {
+    combo.abort();
+    return { signal: combo.signal, cleanup: () => {} };
+  }
+  a.addEventListener('abort', onAbort, { once: true });
+  b.addEventListener('abort', onAbort, { once: true });
+  return {
+    signal: combo.signal,
+    cleanup: () => {
+      a.removeEventListener('abort', onAbort);
+      b.removeEventListener('abort', onAbort);
+    },
+  };
 }
 
 /** 带逐跳重定向校验的 fetch；超过 maxBytes 直接拒绝 */
@@ -291,13 +370,27 @@ export async function safeFetch(
 ): Promise<Response> {
   if (depth > 4) throw new Error('重定向次数过多');
   const url = assertSafeExternalUrl(raw, opts);
+  const hostBare = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLocalLoopback =
+    opts.allowLocal && (hostBare === 'localhost' || hostBare === '127.0.0.1' || hostBare === '::1');
+  if (!opts.fetchImpl && !isLocalLoopback && net.isIP(hostBare) === 0) {
+    let addrs: Array<{ address: string }>;
+    try {
+      addrs = await dns.promises.lookup(hostBare, { all: true });
+    } catch {
+      throw new Error('域名解析失败');
+    }
+    if (addrs.some((a) => isPrivateIpOrHost(a.address))) {
+      throw new Error('禁止访问解析到内网的地址');
+    }
+  }
   const maxBytes = opts.maxBytes ?? 2 * 1024 * 1024;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 8000);
+  const combined = init.signal ? combineAbortSignals(init.signal, controller.signal) : null;
   let res: Response;
   try {
-    // 调用方自带 signal（如 SSE 取消）时优先使用，否则启用内部超时
-    const signal = init.signal ?? controller.signal;
+    const signal = combined ? combined.signal : controller.signal;
     const doFetch = opts.fetchImpl ?? fetch;
     res = await doFetch(url.toString(), {
       ...init,
@@ -306,11 +399,25 @@ export async function safeFetch(
     });
   } finally {
     clearTimeout(timer);
+    combined?.cleanup();
   }
   if (res.status >= 300 && res.status < 400) {
     const location = res.headers.get('location');
     if (!location) throw new Error('重定向缺少 Location');
-    return safeFetch(new URL(location, url).toString(), init, opts, depth + 1);
+    const nextUrl = new URL(location, url);
+    let nextInit: RequestInit = init;
+    if (nextUrl.origin !== url.origin) {
+      const headers = new Headers(init.headers);
+      headers.delete('authorization');
+      headers.delete('x-api-key');
+      headers.delete('cookie');
+      nextInit = { ...init, headers };
+    }
+    const method = (nextInit.method || 'GET').toUpperCase();
+    if ((res.status === 301 || res.status === 302 || res.status === 303) && method === 'POST') {
+      nextInit = { ...nextInit, method: 'GET', body: undefined };
+    }
+    return safeFetch(nextUrl.toString(), nextInit, opts, depth + 1);
   }
   const declared = Number(res.headers.get('content-length') || 0);
   if (declared > maxBytes) throw new Error('响应体过大，已拒绝读取');

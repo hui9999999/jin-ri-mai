@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ExternalLink,
@@ -187,6 +187,7 @@ export function LiveSearchView({
   const [heroKw, setHeroKw] = useState('');
   const [quickAddingId, setQuickAddingId] = useState<string | null>(null);
   const [justAddedMap, setJustAddedMap] = useState<Record<string, boolean>>({});
+  const lastAutoMatchKwRef = useRef<string | null>(null);
 
   const handleQuickAddSingle = async (item: LiveSearchItem) => {
     if (!onQuickAddItem || quickAddingId) return;
@@ -200,17 +201,22 @@ export function LiveSearchView({
   };
 
   useEffect(() => {
-    const hasActiveCooldown =
-      Boolean(
-        platformStatus &&
-          (['jd', 'taobao', 'pdd'] as const).some(
-            (k) => platformStatus[k]?.status === 'cooldown' && platformStatus[k].cooldownUntil > Date.now()
+    const platMax = platformStatus
+      ? Math.max(
+          ...(['jd', 'taobao', 'pdd'] as const).map((k) =>
+            platformStatus[k]?.status === 'cooldown' ? platformStatus[k].cooldownUntil : 0
           )
-      ) ||
-      results.some((r) => Boolean(r.cooldownUntil && r.cooldownUntil > Date.now()));
-    if (!hasActiveCooldown) return;
+        )
+      : 0;
+    const resMax = results.reduce((m, r) => Math.max(m, r.cooldownUntil ?? 0), 0);
+    const maxCooldownUntil = Math.max(platMax, resMax);
+    if (maxCooldownUntil <= Date.now()) return;
     setNowTick(Date.now());
-    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    const t = setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+      if (now >= maxCooldownUntil) clearInterval(t);
+    }, 1000);
     return () => clearInterval(t);
   }, [platformStatus, results]);
 
@@ -244,15 +250,22 @@ export function LiveSearchView({
 
   useEffect(() => {
     const cleanKw = keyword.trim().toLowerCase();
-    setNewGroupName(keyword);
-    const matched = groups.find((g) => g.name.trim().toLowerCase() === cleanKw);
-    if (matched) {
-      setMergeMode('existing');
-      setTargetGroupId(matched.id);
-    } else if (groups.length > 0 && !targetGroupId) {
-      setTargetGroupId(groups[0].id);
+    const keywordChanged = lastAutoMatchKwRef.current !== cleanKw;
+    if (keywordChanged) {
+      lastAutoMatchKwRef.current = cleanKw;
+      setNewGroupName(keyword);
+      const matched = groups.find((g) => g.name.trim().toLowerCase() === cleanKw);
+      if (matched) {
+        setMergeMode('existing');
+        setTargetGroupId(matched.id);
+        return;
+      }
     }
-  }, [keyword, groups, targetGroupId]);
+    setTargetGroupId((prev) => {
+      if (prev && groups.some((g) => g.id === prev)) return prev;
+      return groups[0]?.id ?? '';
+    });
+  }, [keyword, groups]);
 
   const selectedItems = Object.values(selectedMap);
 

@@ -148,14 +148,27 @@ export async function searchInBackgroundWindow(
     // 等页面稳定（含跳转后的最终页）
     await new Promise((r) => setTimeout(r, platform === 'pdd' ? 2500 : 1800));
     const settled = win.webContents.getURL();
-    if (settled && settled !== url && /passport|login/i.test(settled)) {
-      return {
-        status: 'needs_login',
-        message: `当前平台跳转至登录页（${new URL(settled).hostname}），请登录后重试。`,
-        items: [],
-        searchUrl: url,
-        loggedIn: false,
-      };
+    if (settled && settled !== url) {
+      let onLoginPath = false;
+      let settledHost = '';
+      try {
+        const u = new URL(settled);
+        settledHost = u.hostname;
+        onLoginPath =
+          LOGIN_HOSTS[platform].some((h) => settled.includes(h)) ||
+          /passport|login/i.test(u.hostname + u.pathname);
+      } catch {
+        onLoginPath = /passport|login/i.test(settled);
+      }
+      if (onLoginPath) {
+        return {
+          status: 'needs_login',
+          message: `当前平台跳转至登录页（${settledHost || '登录页'}），请登录后重试。`,
+          items: [],
+          searchUrl: url,
+          loggedIn: false,
+        };
+      }
     }
 
     let payload: { status?: string; message?: string; items?: unknown[] } | null = null;
@@ -244,9 +257,21 @@ export async function openPlatformLogin(
     },
   });
 
+  const cookieNames = LOGIN_COOKIE_NAMES[platform];
+  const initialCookies = await commerceSession()
+    .cookies.get({ domain: LOGIN_COOKIE_DOMAIN[platform] })
+    .catch(() => []);
+  const initialCookieValues = new Map<string, string>();
+  for (const c of initialCookies) {
+    if (cookieNames.includes(c.name)) {
+      initialCookieValues.set(c.name, c.value);
+    }
+  }
+
   return new Promise((resolve) => {
     let settled = false;
     let sawLoginPage = false;
+    let verifying = false;
     let successTimer: NodeJS.Timeout | null = null;
     let poller: NodeJS.Timeout | null = null;
 
@@ -260,61 +285,88 @@ export async function openPlatformLogin(
     };
 
     /**
-     * 淘宝/拼多多登录是「同页弹层」，URL 不会变化，只靠 URL 判断不出完成。
-     * 用 cookie + 页面特征双重判定：登录凭证写入分区，或页面出现登录态标志。
-     */
-    /**
      * 淘宝/拼多多/京东登录都可能是「同页弹层」，URL 不一定会变化。
-     * 用 cookie + 页面特征双重判定，且三平台各用各自的凭证清单，
-     * 避免把未登录时也会写入的标识 cookie（cookie2、api_uid 等）误判为已登录。
+     * 用页面特征 + cookie 双重判定：
+     * 1) 页面显式出现未登录/扫码提示时直接否决（避免过期 cookie 导致秒关）；
+     * 2) 页面出现已登录强信号，或写入了新的/变化的登录凭证 cookie 时判定成功。
      */
-    const cookieNames = LOGIN_COOKIE_NAMES[platform];
     const pageLooksLoggedIn = async (): Promise<boolean> => {
-      // 1) cookie：只认登录后才写入的凭证
-      try {
-        const ck = await commerceSession().cookies.get({ domain: LOGIN_COOKIE_DOMAIN[platform] });
-        if (ck.some((c) => cookieNames.includes(c.name))) return true;
-      } catch {
-        /* 忽略，继续看页面 */
-      }
-      // 2) 页面：先否决未登录特征，再要求强信号
-      try {
-        return await win.webContents.executeJavaScript(
-          `(() => {
-            const body = document.body ? document.body.innerText : '';
-            if (${LOGGED_OUT_PAGE_MARKERS[platform]}.test(body)) return false;
-            return (
-              ${LOGGED_IN_PAGE_MARKERS[platform]}.test(body) ||
-              !!document.querySelector('a[href*="logout"], [class*="logout"]')
-            );
-          })()`,
-          true
-        );
-      } catch {
+      if (win.isDestroyed()) return false;
+      const cur = win.webContents.getURL();
+      if (!cur.startsWith('http')) return false;
+      if (loginHosts.some((h) => cur.includes(h)) || RISK_PATTERNS.test(cur)) {
         return false;
       }
+      // 1) 页面：先否决未登录特征，再看已登录强信号
+      let hasLoggedInDom = false;
+      try {
+        const domCheck = (await win.webContents.executeJavaScript(
+          `(() => {
+            const body = document.body ? document.body.innerText : '';
+            if (${LOGGED_OUT_PAGE_MARKERS[platform]}.test(body)) return 'out';
+            if (
+              ${LOGGED_IN_PAGE_MARKERS[platform]}.test(body) ||
+              !!document.querySelector('a[href*="logout"], [class*="logout"]')
+            ) return 'in';
+            return 'unknown';
+          })()`,
+          true
+        )) as 'out' | 'in' | 'unknown';
+        if (domCheck === 'out') return false;
+        hasLoggedInDom = domCheck === 'in';
+      } catch {
+        /* 忽略，继续看 cookie */
+      }
+      if (hasLoggedInDom) return true;
+      // 2) cookie：只有本轮新写入或值发生变化的登录凭证才算数
+      try {
+        const ck = await commerceSession().cookies.get({ domain: LOGIN_COOKIE_DOMAIN[platform] });
+        if (
+          ck.some(
+            (c) =>
+              cookieNames.includes(c.name) &&
+              initialCookieValues.get(c.name) !== c.value
+          )
+        ) {
+          return true;
+        }
+      } catch {
+        /* 忽略 */
+      }
+      return false;
     };
 
     // 轮询检测登录态：比监听 URL 更可靠，弹层登录也能感知
     poller = setInterval(async () => {
-      if (settled) return;
+      if (settled || verifying || win.isDestroyed()) return;
       const current = win.webContents.getURL();
       if (!current.startsWith('http')) return;
       if (loginHosts.some((h) => current.includes(h)) || RISK_PATTERNS.test(current)) {
         sawLoginPage = true;
         return;
       }
-      if (await pageLooksLoggedIn()) {
-        // cookie 已落盘即可关闭；但先留一点时间让商品列表开始渲染，
-        // 后续隐藏窗口直接加载时能更快出数据
-        await new Promise((r) => setTimeout(r, 1200));
-        finish({ ok: true, loggedIn: true });
+      verifying = true;
+      try {
+        if (await pageLooksLoggedIn()) {
+          // cookie 已落盘即可关闭；但先留一点时间让商品列表开始渲染，
+          // 后续隐藏窗口直接加载时能更快出数据
+          await new Promise((r) => setTimeout(r, 1200));
+          if (settled || win.isDestroyed()) return;
+          const afterUrl = win.webContents.getURL();
+          if (loginHosts.some((h) => afterUrl.includes(h)) || RISK_PATTERNS.test(afterUrl)) {
+            sawLoginPage = true;
+            return;
+          }
+          finish({ ok: true, loggedIn: true });
+        }
+      } finally {
+        verifying = false;
       }
     }, 1500);
 
     // 离开登录/风控页并停在业务页时，再补一次检测（兜底）
     const checkNavigated = () => {
-      if (settled) return;
+      if (settled || win.isDestroyed()) return;
       const current = win.webContents.getURL();
       if (!current.startsWith('http')) return;
       const onLogin = loginHosts.some((h) => current.includes(h));
@@ -330,6 +382,8 @@ export async function openPlatformLogin(
       // 只有确实经历过登录/风控页，才在回到业务页后做延迟确认
       if (sawLoginPage && !successTimer) {
         successTimer = setTimeout(() => {
+          successTimer = null;
+          if (settled || win.isDestroyed()) return;
           void pageLooksLoggedIn().then((ok) => {
             if (ok) finish({ ok: true, loggedIn: true });
           });
@@ -344,7 +398,8 @@ export async function openPlatformLogin(
       settled = true;
       if (successTimer) clearTimeout(successTimer);
       if (poller) clearInterval(poller);
-      resolve({ ok: true, loggedIn: sawLoginPage });
+      // 手动关闭登录窗口时，未通过登录判定则视为未完成登录
+      resolve({ ok: true, loggedIn: false });
     });
 
     win.loadURL(startUrl).catch((err) => {
@@ -356,17 +411,13 @@ export async function openPlatformLogin(
   });
 }
 
-/** 查询某个平台分区里是否已有登录 cookie（粗略判断，用于提示） */
+/** 查询某个平台分区里是否已有登录 cookie（与 LOGIN_COOKIE_NAMES 对齐） */
 export async function hasPlatformCookies(platform: 'jd' | 'taobao' | 'pdd'): Promise<boolean> {
   const ses = commerceSession();
-  const domains: Record<'jd' | 'taobao' | 'pdd', string> = {
-    jd: 'jd.com',
-    taobao: 'taobao.com',
-    pdd: 'yangkeduo.com',
-  };
+  const names = LOGIN_COOKIE_NAMES[platform];
   try {
-    const cookies = await ses.cookies.get({ domain: domains[platform] });
-    return cookies.some((c) => /passport|login|_l_g_|cookie2|PDDAccessToken/i.test(c.name));
+    const cookies = await ses.cookies.get({ domain: LOGIN_COOKIE_DOMAIN[platform] });
+    return cookies.some((c) => names.includes(c.name));
   } catch {
     return false;
   }

@@ -505,10 +505,14 @@ export async function fetchDetailViaExtension(
     error?: string;
   }>('FETCH_DETAIL', { url, force }, 25000);
 
-  if (!res.ok || !res.data) {
+  if (!res.data) {
     return { ok: false, error: res.error || '扩展抓取详情失败' };
   }
-  return res.data;
+  return {
+    ...res.data,
+    ok: Boolean(res.ok && res.data.ok !== false),
+    error: res.data.error || res.error,
+  };
 }
 
 export async function fetchSkusViaExtension(
@@ -547,7 +551,7 @@ export async function fetchSkusViaExtension(
     25000
   );
 
-  if (!res.ok || !res.data) {
+  if (!res.data) {
     return {
       ok: false,
       groups: [],
@@ -556,7 +560,7 @@ export async function fetchSkusViaExtension(
     };
   }
   return {
-    ok: Boolean(res.data.ok),
+    ok: Boolean(res.ok && res.data.ok),
     groups: res.data.groups ?? [],
     options: res.data.options ?? [],
     selectedLabel: res.data.selectedLabel,
@@ -567,7 +571,7 @@ export async function fetchSkusViaExtension(
     rateLimited: res.data.rateLimited,
     needsLogin: res.data.needsLogin,
     cached: res.data.cached,
-    error: res.data.error,
+    error: res.data.error || res.error,
   };
 }
 
@@ -606,8 +610,12 @@ export async function selectSkuViaExtension(params: {
     error?: string;
   }>('SELECT_SKU', params, 25000);
 
-  if (!res.ok || !res.data) {
+  if (!res.data) {
     return { ok: false, error: res.error || '扩展切换型号失败' };
   }
-  return res.data;
+  return {
+    ...res.data,
+    ok: Boolean(res.ok && res.data.ok !== false),
+    error: res.data.error || res.error,
+  };
 }

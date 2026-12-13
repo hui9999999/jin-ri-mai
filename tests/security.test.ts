@@ -325,3 +325,87 @@ test('测试模式显式禁用安全防护时行为与原契约一致', async ()
     db.close();
   }
 });
+
+test('旧 pl_auth Cookie 在令牌轮换后可通过同源请求自动刷新，且覆盖 IPv6 SSRF 拦截', async () => {
+  const db = new PriceLedgerDB(':memory:');
+  try {
+    const app = securedApp(db);
+    // 携带过期旧 Cookie 请求 /api/health，应自动下发新的 Set-Cookie
+    const refreshRes = await inject(app, 'GET', '/api/health', undefined, {
+      cookie: 'pl_auth=stale-old-token-value',
+    });
+    assert.equal(refreshRes.status, 200);
+    const rawCookie = refreshRes.headers['set-cookie'];
+    assert.ok(rawCookie, '旧 Cookie 不匹配时应重新下发 Set-Cookie');
+    const cookieLine = String(Array.isArray(rawCookie) ? rawCookie[0] : rawCookie);
+    assert.equal(cookieLine.split(';')[0], `pl_auth=${TOKEN}`);
+
+    // IPv6 映射内网 / 链路本地 / ULA / 未指定地址均应被拦截
+    const ipv6Blocked = [
+      'https://[::ffff:127.0.0.1]/admin',
+      'https://[::ffff:169.254.169.254]/latest/meta-data',
+      'https://[fc00::1]/internal',
+      'https://[fe80::1]/link',
+      'https://[::]/unspec',
+    ];
+    for (const u of ipv6Blocked) {
+      assert.throws(() => assertSafeExternalUrl(u), Error, u);
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test('设置页切回本地 Ollama 允许免填新 Key 并清空旧云端 Key，联网测试忽略掩码占位符', async () => {
+  const db = new PriceLedgerDB(':memory:');
+  try {
+    const app = securedApp(db);
+    await inject(
+      app,
+      'PATCH',
+      '/api/settings',
+      { llmBaseUrl: 'https://api.deepseek.com/v1', llmApiKey: 'sk-cloud-key-123' },
+      AUTH
+    );
+
+    // 切换到本地 Ollama（11434）且不传新 Key：应放行且清空旧云端 Key
+    const switchLocal = await inject(
+      app,
+      'PATCH',
+      '/api/settings',
+      { llmBaseUrl: 'http://127.0.0.1:11434/v1', llmApiKey: '' },
+      AUTH
+    );
+    assert.equal(switchLocal.status, 200);
+    assert.equal(db.getSettings().llmApiKey, '');
+
+    // 切换到非 Ollama 地址不传 Key 仍应被拒绝
+    const switchRemote = await inject(
+      app,
+      'PATCH',
+      '/api/settings',
+      { llmBaseUrl: 'https://api.openai.com/v1' },
+      AUTH
+    );
+    assert.equal(switchRemote.status, 400);
+
+    // 联网测试传入掩码 ******** 时应保留已保存 Key 而不是把 ******** 发出去
+    await inject(
+      app,
+      'PATCH',
+      '/api/settings',
+      { webSearchProvider: 'bing', webSearchApiKey: 'real-search-key-xyz' },
+      AUTH
+    );
+    const searchTest = await inject(
+      app,
+      'POST',
+      '/api/ai/web-search/test',
+      { webSearchProvider: 'bing', webSearchApiKey: MASKED_SECRET, query: '' },
+      AUTH
+    );
+    assert.equal(searchTest.status, 200);
+  } finally {
+    db.close();
+  }
+});

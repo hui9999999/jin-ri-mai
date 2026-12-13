@@ -502,6 +502,9 @@ export function AiAssistantDrawer({
   const weatherWrapRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const abortRef = useRef<AbortController | null>(null);
+  const quickAskGroupRef = useRef<string | null>(null);
+  const switchSeqRef = useRef(0);
+  const sendingRef = useRef(false);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
   const enabledMemoryCount = memories.filter((m) => m.enabled).length;
@@ -613,7 +616,11 @@ export function AiAssistantDrawer({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      quickAskGroupRef.current = null;
+      return;
+    }
+    let cancelled = false;
     setPendingImage(null);
     setSummaryExpanded(false);
     setNotePickerMsgId(null);
@@ -622,6 +629,7 @@ export function AiAssistantDrawer({
     setStarterPrompts((prev) => pickStarterPrompts(groups, prev));
     void Promise.all([api.listAiSessions(), api.listUserMemories(), api.getSettings()]).then(
       async ([sessRes, memRes, settingsRes]) => {
+        if (cancelled) return;
         setSessions(sessRes.sessions);
         setMemories(memRes.memories);
         const sCity = (settingsRes.settings.userCity || '').trim();
@@ -638,16 +646,24 @@ export function AiAssistantDrawer({
           sessRes.sessions.find((s) => s.id === activeSessionId) || sessRes.sessions[0] || null;
         if (preferred) {
           setActiveSessionId(preferred.id);
-          setSelectedGroupId(preferred.boundGroupId ?? '');
+          if (!quickAskGroupRef.current) {
+            setSelectedGroupId(preferred.boundGroupId ?? '');
+          }
           const msgRes = await api.listAiSessionMessages(preferred.id);
+          if (cancelled) return;
           setMessages(msgRes.messages);
         } else {
           setActiveSessionId(null);
-          setSelectedGroupId('');
+          if (!quickAskGroupRef.current) {
+            setSelectedGroupId('');
+          }
           setMessages([]);
         }
       }
     );
+    return () => {
+      cancelled = true;
+    };
   }, [open]);
 
   useEffect(() => {
@@ -671,10 +687,17 @@ export function AiAssistantDrawer({
       abortRef.current.abort();
       abortRef.current = null;
     }
+    return () => {
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
+    };
   }, [open]);
 
   useEffect(() => {
     if (!quickAskRequest?.groupId) return;
+    quickAskGroupRef.current = quickAskRequest.groupId;
     setSelectedGroupId(quickAskRequest.groupId);
     if (quickAskRequest.prompt) {
       setInput(quickAskRequest.prompt);
@@ -723,7 +746,9 @@ export function AiAssistantDrawer({
   };
 
   const handleSwitchSession = async (sess: AiSession) => {
-    if (sending) return;
+    if (sendingRef.current || sending) return;
+    quickAskGroupRef.current = null;
+    const seq = ++switchSeqRef.current;
     setActiveSessionId(sess.id);
     setSelectedGroupId(sess.boundGroupId ?? '');
     setPendingImage(null);
@@ -733,11 +758,14 @@ export function AiAssistantDrawer({
     setExpandedMap({});
     setNotePickerMsgId(null);
     const res = await api.listAiSessionMessages(sess.id);
+    if (switchSeqRef.current !== seq) return;
     setMessages(res.messages);
   };
 
   const handleCreateNewSession = async () => {
-    if (sending) return;
+    if (sendingRef.current || sending) return;
+    quickAskGroupRef.current = null;
+    switchSeqRef.current++;
     const res = await api.createAiSession({ title: '新对话', boundGroupId: null });
     setSessions(res.sessions);
     setActiveSessionId(res.session.id);
@@ -800,7 +828,12 @@ export function AiAssistantDrawer({
   const sendQuestion = async (text: string, overrideGroupId?: string | null) => {
     const clean = text.trim();
     const imageToSend = pendingImage;
-    if ((!clean && !imageToSend) || sending) return;
+    if ((!clean && !imageToSend) || sendingRef.current || sending) return;
+    sendingRef.current = true;
+    setSending(true);
+    setErrorTip(null);
+    quickAskGroupRef.current = null;
+
     const displayQuestion =
       clean ||
       '请识别这张商品图片/参数图，分析配置与性价比，并推荐可去三平台比价的具体型号。';
@@ -811,57 +844,62 @@ export function AiAssistantDrawer({
     }
 
     let targetSessionId = activeSessionId;
-    if (!targetSessionId) {
-      const created = await api.createAiSession({
-        title: '新对话',
-        boundGroupId: effectiveGroupId,
-      });
-      targetSessionId = created.session.id;
-      setActiveSessionId(targetSessionId);
-      setSessions(created.sessions);
-    }
-
-    setSending(true);
-    setErrorTip(null);
-    setInput('');
-    setPendingImage(null);
-    setShowMemoryPanel(false);
-    setStreamThinkingExpanded(true);
-    stickToBottomRef.current = true;
-    setShowScrollBottom(false);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    const startedAt = Date.now();
-    const tempUserId = `temp_u_${startedAt}`;
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: tempUserId,
-        sessionId: targetSessionId,
-        role: 'user',
-        content: displayQuestion,
-        imageUrl: imageToSend,
-        thinking: '',
-        steps: [],
-        durationMs: null,
-        suggestedKeywords: [],
-        source: 'local',
-        modelName: null,
-        createdAt: new Date().toISOString(),
-      },
-    ]);
-    setStreamDraft({
-      steps: [],
-      thinking: '',
-      content: '',
-      startedAt,
-      elapsedMs: 0,
-    });
-
+    let startedAt = Date.now();
     let completed = false;
+    let accContent = '';
+    let accThinking = '';
+    let accSteps: AiGuideStep[] = [];
+    let pushedTempUser = false;
+
     try {
+      if (!targetSessionId) {
+        const created = await api.createAiSession({
+          title: '新对话',
+          boundGroupId: effectiveGroupId,
+        });
+        targetSessionId = created.session.id;
+        setActiveSessionId(targetSessionId);
+        setSessions(created.sessions);
+      }
+
+      setInput('');
+      setPendingImage(null);
+      setShowMemoryPanel(false);
+      setStreamThinkingExpanded(true);
+      stickToBottomRef.current = true;
+      setShowScrollBottom(false);
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      startedAt = Date.now();
+      const tempUserId = `temp_u_${startedAt}`;
+      pushedTempUser = true;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: tempUserId,
+          sessionId: targetSessionId!,
+          role: 'user',
+          content: displayQuestion,
+          imageUrl: imageToSend,
+          thinking: '',
+          steps: [],
+          durationMs: null,
+          suggestedKeywords: [],
+          source: 'local',
+          modelName: null,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      setStreamDraft({
+        steps: [],
+        thinking: '',
+        content: '',
+        startedAt,
+        elapsedMs: 0,
+      });
+
       await api.streamBuyingGuide(
         clean,
         effectiveGroupId,
@@ -871,19 +909,21 @@ export function AiAssistantDrawer({
               prev.map((m) => (m.id === tempUserId ? ev.message : m))
             );
           } else if (ev.type === 'step') {
-            setStreamDraft((prev) => {
-              if (!prev) return prev;
-              const nextSteps = [...prev.steps];
-              const idx = nextSteps.findIndex((s) => s.id === ev.step.id);
-              if (idx >= 0) nextSteps[idx] = ev.step;
-              else nextSteps.push(ev.step);
-              return { ...prev, steps: nextSteps };
-            });
+            const nextSteps = [...accSteps];
+            const idx = nextSteps.findIndex((s) => s.id === ev.step.id);
+            if (idx >= 0) nextSteps[idx] = ev.step;
+            else nextSteps.push(ev.step);
+            accSteps = nextSteps;
+            setStreamDraft((prev) =>
+              prev ? { ...prev, steps: nextSteps } : prev
+            );
           } else if (ev.type === 'thinking_delta') {
+            accThinking += ev.delta;
             setStreamDraft((prev) =>
               prev ? { ...prev, thinking: prev.thinking + ev.delta } : prev
             );
           } else if (ev.type === 'content_delta') {
+            accContent += ev.delta;
             setStreamDraft((prev) =>
               prev ? { ...prev, content: prev.content + ev.delta } : prev
             );
@@ -930,30 +970,28 @@ export function AiAssistantDrawer({
       }
     } finally {
       abortRef.current = null;
+      sendingRef.current = false;
       setSending(false);
-      if (!completed) {
-        setStreamDraft((draft) => {
-          if (draft && (draft.content || draft.thinking)) {
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: `aborted_${Date.now()}`,
-                role: 'assistant',
-                content: draft.content || '（已停止生成）',
-                thinking: draft.thinking,
-                steps: draft.steps.map((s) =>
-                  s.status === 'running' ? { ...s, status: 'done' } : s
-                ),
-                durationMs: draft.elapsedMs,
-                suggestedKeywords: [],
-                source: 'local',
-                modelName: '已手动停止',
-                createdAt: new Date().toISOString(),
-              },
-            ]);
-          }
-          return null;
-        });
+      setStreamDraft(null);
+      if (!completed && pushedTempUser && (accContent || accThinking)) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `aborted_${Date.now()}`,
+            sessionId: targetSessionId ?? undefined,
+            role: 'assistant',
+            content: accContent || '（已停止生成）',
+            thinking: accThinking,
+            steps: accSteps.map((s) =>
+              s.status === 'running' ? { ...s, status: 'done' } : s
+            ),
+            durationMs: Date.now() - startedAt,
+            suggestedKeywords: [],
+            source: 'local',
+            modelName: '已手动停止',
+            createdAt: new Date().toISOString(),
+          },
+        ]);
       }
     }
   };

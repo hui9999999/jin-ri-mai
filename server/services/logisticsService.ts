@@ -81,7 +81,7 @@ async function fetchJsonWithTimeout(
     const res = await safeFetch(
       url,
       { ...init, signal: controller.signal },
-      { allowLocal: true, timeoutMs }
+      { allowLocal: false, timeoutMs }
     );
     if (!res.ok) return null;
     return (await res.json()) as Record<string, unknown>;
@@ -180,10 +180,10 @@ export async function queryCourierTracking(params: {
       const requestData = JSON.stringify(requestDataObj);
       const dataSign = Buffer.from(md5Lower(requestData + apiKey), 'utf8').toString('base64');
       const body = new URLSearchParams({
-        RequestData: encodeURIComponent(requestData),
+        RequestData: requestData,
         EBusinessID: customerId,
         RequestType: '1002',
-        DataSign: encodeURIComponent(dataSign),
+        DataSign: dataSign,
         DataType: '2',
       });
       const json = await fetchJsonWithTimeout(

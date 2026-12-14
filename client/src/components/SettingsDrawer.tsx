@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Bot,
+  Check,
   CheckCircle2,
   Database,
   Download,
@@ -10,11 +11,15 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  Monitor,
+  Moon,
+  Palette,
   RefreshCw,
   RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
+  Sun,
   Trash2,
   Truck,
   Upload,
@@ -38,6 +43,7 @@ import {
   testDesktopNotification,
 } from '../desktopBridge';
 import { APP_VERSION } from '@shared/appMeta';
+import { THEME_ACCENTS, useTheme, type ThemeMode } from '../theme';
 
 type SettingsTab = 'general' | 'ai' | 'location' | 'alerts' | 'logistics' | 'data';
 
@@ -57,6 +63,7 @@ export function SettingsDrawer({
   onOpenOnboarding,
 }: SettingsDrawerProps) {
   const desktop = isDesktopApp();
+  const { config: themeConfig, effectiveMode, setMode: setThemeMode, setAccent: setThemeAccent } = useTheme();
   const [activeTab, setActiveTab] = useState<SettingsTab>(desktop ? 'general' : 'ai');
   const [form, setForm] = useState<AppSettings | null>(null);
   const [models, setModels] = useState<string[]>([]);
@@ -528,6 +535,105 @@ export function SettingsDrawer({
                         <hr className="settings-section-divider" />
                       </>
                     )}
+
+                    <div>
+                      <h4
+                        style={{
+                          margin: '0 0 8px',
+                          fontSize: 13.5,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <Palette size={15} />
+                        外观与主题（实时生效）
+                      </h4>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>外观模式：</span>
+                          <div className="segmented" role="group" aria-label="外观模式">
+                            {(
+                              [
+                                { id: 'light', label: '浅色', icon: Sun },
+                                { id: 'dark', label: '深色', icon: Moon },
+                                { id: 'system', label: '跟随系统', icon: Monitor },
+                              ] as Array<{ id: ThemeMode; label: string; icon: typeof Sun }>
+                            ).map((item) => {
+                              const Icon = item.icon;
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  className={themeConfig.mode === item.id ? 'active' : ''}
+                                  onClick={() => setThemeMode(item.id)}
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                                >
+                                  <Icon size={12} />
+                                  {item.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginBottom: 8 }}>
+                            配色风格：
+                          </div>
+                          <div className="theme-accent-grid">
+                            {THEME_ACCENTS.map((item) => {
+                              const selected = themeConfig.accent === item.id;
+                              const swatch =
+                                effectiveMode === 'dark' ? item.darkSwatch : item.lightSwatch;
+                              return (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  className={`theme-accent-card ${selected ? 'is-active' : ''}`}
+                                  aria-pressed={selected}
+                                  onClick={() => setThemeAccent(item.id)}
+                                >
+                                  <div
+                                    className="theme-swatch-preview"
+                                    style={{ background: swatch.canvas }}
+                                  >
+                                    <div
+                                      className="theme-swatch-card"
+                                      style={{ background: swatch.surface }}
+                                    >
+                                      <span
+                                        className="theme-swatch-bar"
+                                        style={{ background: swatch.accent }}
+                                      />
+                                      <span
+                                        className="theme-swatch-line"
+                                        style={{ background: swatch.accent, opacity: 0.35 }}
+                                      />
+                                    </div>
+                                    {selected && (
+                                      <span
+                                        className="theme-swatch-check"
+                                        style={{
+                                          background: swatch.accent,
+                                          color: swatch.surface,
+                                        }}
+                                      >
+                                        <Check size={10} />
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="theme-accent-name">{item.label}</div>
+                                  <div className="theme-accent-desc">{item.desc}</div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <hr className="settings-section-divider" />
 
                     <div>
                       <h4 style={{ margin: '0 0 8px', fontSize: 13.5 }}>版本与更新</h4>

@@ -544,8 +544,8 @@ export function Onboarding({ forceOpenSeq = 0, onFinished }: OnboardingProps) {
                 className="onboard-msg"
                 style={{
                   marginTop: 10,
-                  background: testMsg.ok ? 'var(--accent-deal-soft)' : '#fef3e2',
-                  color: testMsg.ok ? 'var(--accent-deal)' : '#b45309',
+                  background: testMsg.ok ? 'var(--accent-deal-soft)' : 'var(--accent-amber-soft)',
+                  color: testMsg.ok ? 'var(--accent-deal)' : 'var(--accent-amber)',
                 }}
               >
                 {testMsg.text}

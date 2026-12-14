@@ -398,7 +398,7 @@ export function PriceHistoryChart({
                     y1={t.y}
                     x2={width - mRight}
                     y2={t.y}
-                    stroke="#E7ECE9"
+                    stroke="var(--chart-grid)"
                     strokeWidth="1"
                   />
                   <text
@@ -406,7 +406,7 @@ export function PriceHistoryChart({
                     y={t.y + 4}
                     textAnchor="end"
                     fontSize="11"
-                    fill="#56675F"
+                    fill="var(--chart-axis)"
                     style={{ fontVariantNumeric: 'tabular-nums' }}
                   >
                     ¥{t.val}
@@ -421,7 +421,7 @@ export function PriceHistoryChart({
                     y1={yOf(targetPrice)}
                     x2={width - mRight}
                     y2={yOf(targetPrice)}
-                    stroke="#0D7A5F"
+                    stroke="var(--accent-deal)"
                     strokeWidth="1.5"
                     strokeDasharray="5 4"
                   />
@@ -431,7 +431,7 @@ export function PriceHistoryChart({
                     textAnchor="end"
                     fontSize="11"
                     fontWeight="600"
-                    fill="#0D7A5F"
+                    fill="var(--accent-deal)"
                   >
                     目标价 ¥{targetPrice}
                   </text>
@@ -476,7 +476,7 @@ export function PriceHistoryChart({
                     y={height - 6}
                     textAnchor={idx === 0 ? 'start' : idx === days.length - 1 ? 'end' : 'middle'}
                     fontSize="11"
-                    fill="#56675F"
+                    fill="var(--chart-axis)"
                   >
                     {days[idx].slice(5)}
                   </text>
@@ -488,7 +488,7 @@ export function PriceHistoryChart({
                   y1={mTop}
                   x2={xOf(hoverIdx)}
                   y2={mTop + plotH}
-                  stroke="#14221C"
+                  stroke="var(--chart-crosshair)"
                   strokeWidth="1"
                   strokeDasharray="3 3"
                 />

@@ -2,12 +2,15 @@ import {
   Bell,
   Bot,
   LayoutGrid,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Settings,
+  Sun,
   Truck,
 } from 'lucide-react';
+import { useTheme } from '../theme';
 
 export type AppPage = 'ledger' | 'search' | 'ai' | 'alerts' | 'logistics' | 'settings';
 
@@ -32,6 +35,7 @@ export function SideNav({
   onSelectPage,
   onToggleCollapse,
 }: SideNavProps) {
+  const { effectiveMode, toggleQuickDark } = useTheme();
 
   const mainNav: Array<{
     key: AppPage;
@@ -94,6 +98,23 @@ export function SideNav({
 
       <div className="sidenav-bottom">
         <div className="sidenav-divider" />
+        <button
+          type="button"
+          className="sidenav-item"
+          onClick={toggleQuickDark}
+          title={effectiveMode === 'dark' ? '切换为浅色模式' : '切换为深色模式'}
+          aria-label={effectiveMode === 'dark' ? '切换为浅色模式' : '切换为深色模式'}
+        >
+          <span className="sidenav-icon-wrap">
+            {effectiveMode === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+          </span>
+          {!collapsed && (
+            <span className="sidenav-label">
+              {effectiveMode === 'dark' ? '浅色模式' : '深色模式'}
+            </span>
+          )}
+        </button>
+
         <button
           type="button"
           className={`sidenav-item ${activePage === 'settings' ? 'active' : ''}`}

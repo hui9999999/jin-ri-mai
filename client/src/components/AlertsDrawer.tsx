@@ -262,7 +262,7 @@ export function AlertsDrawer({
                   }`,
                   borderRadius: 8,
                   padding: 12,
-                  background: a.isRead ? 'var(--bg-surface)' : '#F8FCFA',
+                  background: a.isRead ? 'var(--bg-surface)' : 'var(--bg-tint)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 6,

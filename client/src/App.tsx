@@ -154,8 +154,6 @@ export function App() {
   const [liveExtNotice, setLiveExtNotice] = useState<string | null>(null);
   const searchSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
-  const skuPrefetchInFlightRef = useRef<Set<string>>(new Set());
-  const [prefetchingSkuOfferIds, setPrefetchingSkuOfferIds] = useState<string[]>([]);
   const [searchHistory, setSearchHistory] = useState<SearchHistoryEntry[]>([]);
   const [recommendations, setRecommendations] = useState<SearchRecommendation[]>([]);
   const [watchedOfferIndex, setWatchedOfferIndex] = useState<WatchedOfferIndexItem[]>([]);
@@ -578,56 +576,6 @@ export function App() {
     }
   };
 
-  const prefetchOfferSkusInBackground = useCallback(
-    async (
-      targets: Array<{
-        offerId: string;
-        groupId: string;
-        url: string;
-        hasSkuLabel?: boolean;
-      }>
-    ) => {
-      if (!desktopReady || targets.length === 0) return;
-      const freshTargets = targets.filter(
-        (t) => Boolean(t.url) && !skuPrefetchInFlightRef.current.has(t.offerId)
-      );
-      if (freshTargets.length === 0) return;
-
-      for (const t of freshTargets) skuPrefetchInFlightRef.current.add(t.offerId);
-      setPrefetchingSkuOfferIds((prev) => [
-        ...new Set([...prev, ...freshTargets.map((t) => t.offerId)]),
-      ]);
-
-      try {
-        for (const target of freshTargets) {
-          try {
-            const res = await fetchSkusViaDesktop(target.url);
-            if (res.ok && (res.groups.length > 0 || res.options.length > 0)) {
-              const updated = await api.updateOffer(target.offerId, {
-                skuGroups: res.groups,
-                skuOptions: res.options,
-                ...(res.selectedLabel && !target.hasSkuLabel
-                  ? { skuLabel: res.selectedLabel }
-                  : {}),
-              });
-              if (selectedIdRef.current === target.groupId) {
-                setDetail(updated.detail);
-              }
-            }
-          } catch {
-            // Silent background failure; user can retry inside「选型号」
-          }
-        }
-      } finally {
-        for (const t of freshTargets) skuPrefetchInFlightRef.current.delete(t.offerId);
-        setPrefetchingSkuOfferIds((prev) =>
-          prev.filter((id) => !freshTargets.some((t) => t.offerId === id))
-        );
-      }
-    },
-    [desktopReady]
-  );
-
   const handleMergeItems = async ({
     items,
     targetGroupId,
@@ -646,12 +594,6 @@ export function App() {
     }
 
     const offerIdsToSync: Array<{ offerId: string; url: string }> = [];
-    const skuPrefetchTargets: Array<{
-      offerId: string;
-      groupId: string;
-      url: string;
-      hasSkuLabel?: boolean;
-    }> = [];
 
     for (const item of items) {
       let price = item.price;
@@ -693,19 +635,6 @@ export function App() {
       if (syncDetail && !desktopReady && item.url) {
         offerIdsToSync.push({ offerId: ingested.offer.id, url: item.url });
       }
-      if (
-        desktopReady &&
-        item.url &&
-        (ingested.offer.skuGroups?.length ?? 0) === 0 &&
-        (ingested.offer.skuOptions?.length ?? 0) === 0
-      ) {
-        skuPrefetchTargets.push({
-          offerId: ingested.offer.id,
-          groupId: gid,
-          url: item.url,
-          hasSkuLabel: Boolean(ingested.offer.skuLabel),
-        });
-      }
     }
 
     for (const entry of offerIdsToSync) {
@@ -718,14 +647,9 @@ export function App() {
     await loadDetail(gid, sortBy);
     await refreshAlerts();
     setActivePage('ledger');
-    if (skuPrefetchTargets.length > 0) {
-      setBannerNotice(
-        `已合并 ${items.length} 个平台商品到关注清单，正在后台同步可选型号（点击「选型号」可直接使用）。`
-      );
-      void prefetchOfferSkusInBackground(skuPrefetchTargets);
-    } else {
-      setBannerNotice(`已合并 ${items.length} 个平台商品到关注清单。`);
-    }
+    setBannerNotice(
+      `已合并 ${items.length} 个平台商品到关注清单（点击各渠道「选型号」可按需读取具体配置）。`
+    );
   };
 
   const handleUpdateGroupTargetPrice = async (groupId: string, nextVal: number | null) => {
@@ -1334,8 +1258,14 @@ export function App() {
         let updatedCount = 0;
         let skippedCount = 0;
         let firstLoginPlatform: Platform | null = null;
+        const rateLimitedPlatforms = new Set<Platform>();
 
         for (const offer of urlOffers) {
+          const platGroup: Platform = offer.platform === 'tmall' ? 'taobao' : offer.platform;
+          if (rateLimitedPlatforms.has(platGroup)) {
+            skippedCount++;
+            continue;
+          }
           checkedCount++;
           const ext = await fetchDetailViaDesktop(offer.url);
           if (ext.ok && ext.price && ext.price > 0) {
@@ -1359,6 +1289,9 @@ export function App() {
             }
           } else if (ext.blocked || ext.rateLimited || ext.needsLogin) {
             skippedCount++;
+            if (ext.rateLimited) {
+              rateLimitedPlatforms.add(platGroup);
+            }
             if (ext.needsLogin && !firstLoginPlatform) {
               firstLoginPlatform = offer.platform;
             }
@@ -1370,7 +1303,13 @@ export function App() {
         }
         await refreshGroups(selectedIdRef.current);
         await refreshAlerts();
-        const skipNote = skippedCount > 0 ? `（跳过 ${skippedCount} 个风控/需登录渠道）` : '';
+        const rlNote =
+          rateLimitedPlatforms.size > 0
+            ? `；${Array.from(rateLimitedPlatforms)
+                .map((p) => PLATFORM_LABELS[p])
+                .join('/')}触发频控已暂停保护 5 分钟`
+            : '';
+        const skipNote = skippedCount > 0 ? `（跳过 ${skippedCount} 个风控/需登录渠道${rlNote}）` : '';
         const summaryMsg =
           updatedCount > 0
             ? `已巡检 ${checkedCount} 个渠道，更新 ${updatedCount} 条报价${skipNote}。`
@@ -1544,21 +1483,6 @@ export function App() {
       await loadDetail(ingested.group.id, sortBy);
     }
     await refreshAlerts();
-    if (
-      desktopReady &&
-      item.url &&
-      (ingested.offer.skuGroups?.length ?? 0) === 0 &&
-      (ingested.offer.skuOptions?.length ?? 0) === 0
-    ) {
-      void prefetchOfferSkusInBackground([
-        {
-          offerId: ingested.offer.id,
-          groupId: ingested.group.id,
-          url: item.url,
-          hasSkuLabel: Boolean(ingested.offer.skuLabel),
-        },
-      ]);
-    }
   };
 
   const handleBackfillMissingImages = async () => {
@@ -1575,9 +1499,21 @@ export function App() {
     setBackfillingImages(true);
     let updatedCount = 0;
     let skippedCount = 0;
+    const rateLimitedUrls = new Set<string>();
 
     try {
       for (const item of missingImageOffers) {
+        const hostKey = /jd\.com|jd\.hk/i.test(item.url)
+          ? 'jd'
+          : /taobao\.com|tmall\./i.test(item.url)
+            ? 'taobao'
+            : /yangkeduo\.com|pinduoduo\.com/i.test(item.url)
+              ? 'pdd'
+              : 'other';
+        if (rateLimitedUrls.has(hostKey)) {
+          skippedCount++;
+          continue;
+        }
         const ext = await fetchDetailViaDesktop(item.url);
         if (ext.ok && ext.imageUrl) {
           await api.updateOffer(item.offerId, {
@@ -1588,6 +1524,7 @@ export function App() {
           updatedCount++;
         } else if (ext.blocked || ext.rateLimited || ext.needsLogin) {
           skippedCount++;
+          if (ext.rateLimited) rateLimitedUrls.add(hostKey);
         }
       }
 
@@ -1977,7 +1914,6 @@ export function App() {
                       offers={detail.offers}
                       sortBy={sortBy}
                       desktopReady={desktopReady}
-                      prefetchingSkuIds={prefetchingSkuOfferIds}
                       modelFilter={modelFilter}
                       userMemories={userMemories}
                       health={chartContext ? chartContext.health : detail.health}
@@ -2307,28 +2243,13 @@ export function App() {
         groups={groups}
         prefill={importPrefill}
         onClose={() => setImportOpen(false)}
-        onImported={async (gid, createdOffer) => {
+        onImported={async (gid) => {
           await refreshGroups(gid);
           setActivePage('ledger');
           selectedIdRef.current = gid;
           setSelectedId(gid);
           await loadDetail(gid, sortBy);
           await refreshAlerts();
-          if (
-            desktopReady &&
-            createdOffer?.url &&
-            (createdOffer.skuGroups?.length ?? 0) === 0 &&
-            (createdOffer.skuOptions?.length ?? 0) === 0
-          ) {
-            void prefetchOfferSkusInBackground([
-              {
-                offerId: createdOffer.id,
-                groupId: gid,
-                url: createdOffer.url,
-                hasSkuLabel: Boolean(createdOffer.skuLabel),
-              },
-            ]);
-          }
         }}
         />
       </Suspense>

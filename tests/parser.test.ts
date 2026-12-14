@@ -160,6 +160,14 @@ test('classifyPlatformGate detects JD, PDD, and Taobao/Tmall rate limits and ris
   assert.equal(jd?.status, 'captcha');
   assert.ok(jd?.message.includes('京东'));
 
+  const jdPcLimit = classifyPlatformGate(
+    'jd',
+    'https://item.jd.com/10001.html',
+    'PC频控页-京东商城 暂时无法展示该商品的信息，请稍后重试或反馈问题'
+  );
+  assert.equal(jdPcLimit?.status, 'captcha');
+  assert.ok(jdPcLimit?.message.includes('京东'));
+
   assert.equal(
     classifyPlatformGate(
       'taobao',

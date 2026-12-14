@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('plDesktop', {
   fetchSkus: (payload) => ipcRenderer.invoke('pl:fetch-skus', payload),
   selectSku: (payload) => ipcRenderer.invoke('pl:select-sku', payload),
   testNotification: () => ipcRenderer.invoke('pl:test-notification'),
+  setTitleBarTheme: (payload) => ipcRenderer.invoke('pl:set-titlebar-theme', payload),
   onNavigateGroup: (cb) => {
     const fn = (_e, p) => cb(String(p?.groupId || ''));
     ipcRenderer.on('pl:navigate-group', fn);

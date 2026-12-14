@@ -357,6 +357,7 @@ export async function openPlatformLogin(
             sawLoginPage = true;
             return;
           }
+          clearPlatformCooldown(platform);
           finish({ ok: true, loggedIn: true });
         }
       } finally {
@@ -385,7 +386,11 @@ export async function openPlatformLogin(
           successTimer = null;
           if (settled || win.isDestroyed()) return;
           void pageLooksLoggedIn().then((ok) => {
-            if (ok) finish({ ok: true, loggedIn: true });
+            if (ok) {
+              clearPlatformCooldown(platform);
+              clearPlatformCooldown(platform);
+          finish({ ok: true, loggedIn: true });
+            }
           });
         }, 1500);
       }
@@ -430,6 +435,122 @@ export function detectCommercePlatformFromUrl(
 
 /** 串行队列：详情页 / SKU 后台提取同一时刻最多运行 1 个隐藏窗口，避免并发吃内存和触发风控 */
 let extractorQueue: Promise<unknown> = Promise.resolve();
+
+type CommercePlatformKey = 'jd' | 'taobao' | 'pdd';
+
+const PLATFORM_NAMES_ZH: Record<CommercePlatformKey, string> = {
+  jd: '京东',
+  taobao: '淘宝 / 天猫',
+  pdd: '拼多多',
+};
+
+/** 平台级频控冷却熔断状态 */
+const platformCooldownMap = new Map<
+  CommercePlatformKey,
+  { until: number; strikes: number; lastHitAt: number }
+>();
+
+/** 同平台最后一次后台详情/SKU 提取结束时间，用于最小间隔节流 */
+const platformLastDoneAt = new Map<CommercePlatformKey, number>();
+
+/** 同链接短时结果缓存（避免短时间反复开隐藏窗口） */
+const extractorResultCache = new Map<string, { expiresAt: number; value: unknown }>();
+const DETAIL_CACHE_TTL_MS = 3 * 60_000;
+const SKUS_CACHE_TTL_MS = 10 * 60_000;
+const COOLDOWN_STRIKE_WINDOW_MS = 30 * 60_000;
+const TRACKING_PARAMS = new Set([
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'spm',
+  'scm',
+  'pvid',
+  'refer',
+  'cu_id',
+  '_t',
+  '__t',
+]);
+
+function formatRemainingZh(ms: number): string {
+  const sec = Math.max(1, Math.ceil(ms / 1000));
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return mins > 0 ? `${mins}分${rem}秒` : `${rem}秒`;
+}
+
+export function getPlatformCooldownRemainingMs(platform: CommercePlatformKey): number {
+  const entry = platformCooldownMap.get(platform);
+  if (!entry) return 0;
+  const rem = entry.until - Date.now();
+  return rem > 0 ? rem : 0;
+}
+
+export function clearPlatformCooldown(platform: CommercePlatformKey): void {
+  platformCooldownMap.delete(platform);
+}
+
+function recordPlatformRateLimit(platform: CommercePlatformKey): number {
+  const now = Date.now();
+  const prev = platformCooldownMap.get(platform);
+  const strikes =
+    prev && now - prev.lastHitAt <= COOLDOWN_STRIKE_WINDOW_MS
+      ? Math.min(3, prev.strikes + 1)
+      : 1;
+  const durationMs =
+    strikes >= 3 ? 15 * 60_000 : strikes === 2 ? 10 * 60_000 : 5 * 60_000;
+  platformCooldownMap.set(platform, {
+    until: now + durationMs,
+    strikes,
+    lastHitAt: now,
+  });
+  return durationMs;
+}
+
+function recordPlatformSuccess(platform: CommercePlatformKey): void {
+  platformCooldownMap.delete(platform);
+}
+
+function normalizeExtractorCacheKey(kind: 'detail' | 'skus', rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    u.hash = '';
+    for (const k of Array.from(u.searchParams.keys())) {
+      if (TRACKING_PARAMS.has(k.toLowerCase())) {
+        u.searchParams.delete(k);
+      }
+    }
+    u.searchParams.sort();
+    return `${kind}:${u.toString()}`;
+  } catch {
+    return `${kind}:${rawUrl}`;
+  }
+}
+
+function getCachedExtractorResult<T>(key: string): T | null {
+  const entry = extractorResultCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    extractorResultCache.delete(key);
+    return null;
+  }
+  return entry.value as T;
+}
+
+function setCachedExtractorResult(key: string, value: unknown, ttlMs: number): void {
+  const now = Date.now();
+  if (extractorResultCache.size >= 120) {
+    for (const [k, v] of extractorResultCache.entries()) {
+      if (v.expiresAt <= now) extractorResultCache.delete(k);
+    }
+    if (extractorResultCache.size >= 120) {
+      const oldestKey = extractorResultCache.keys().next().value;
+      if (oldestKey) extractorResultCache.delete(oldestKey);
+    }
+  }
+  extractorResultCache.set(key, { expiresAt: now + ttlMs, value });
+}
 
 function enqueueExtractor<T>(task: () => Promise<T>): Promise<T> {
   const next = extractorQueue.then(task, task);
@@ -479,7 +600,7 @@ async function executeJsWithTimeout<T>(
   }
 }
 
-/** 在隐藏窗口里加载商品详情页并执行指定提取脚本（串行排队 + 超时保护） */
+/** 在隐藏窗口里加载商品详情页并执行指定提取脚本（串行排队 + 平台冷却 + 节流 + 超时保护） */
 async function runExtractorOnUrl<T>(
   url: string,
   parsersDir: string,
@@ -489,6 +610,30 @@ async function runExtractorOnUrl<T>(
   return enqueueExtractor(async () => {
     const source = loadExtractorSource(parsersDir);
     const detectedPlatform = detectCommercePlatformFromUrl(url) ?? undefined;
+
+    if (detectedPlatform) {
+      const cooldownRem = getPlatformCooldownRemainingMs(detectedPlatform);
+      if (cooldownRem > 0) {
+        return {
+          ...(fallbackError as object),
+          ok: false,
+          rateLimited: true,
+          platform: detectedPlatform,
+          error: `${PLATFORM_NAMES_ZH[detectedPlatform]}处于频控冷却保护中（剩余 ${formatRemainingZh(cooldownRem)}），已暂停后台请求避免加重限流。`,
+        } as T;
+      }
+
+      const lastDone = platformLastDoneAt.get(detectedPlatform) ?? 0;
+      const minGap =
+        detectedPlatform === 'jd'
+          ? 4200 + Math.floor(Math.random() * 1800)
+          : 3000 + Math.floor(Math.random() * 1500);
+      const waitMs = lastDone > 0 ? minGap - (Date.now() - lastDone) : 0;
+      if (waitMs > 0) {
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+    }
+
     const win = new BrowserWindow({
       show: false,
       width: 1280,
@@ -517,6 +662,17 @@ async function runExtractorOnUrl<T>(
       const isPdd = /yangkeduo\.com|pinduoduo\.com/i.test(url);
       await new Promise((r) => setTimeout(r, isPdd ? 2400 : 1800));
       const settled = win.webContents.getURL();
+      const settledTitle = win.webContents.getTitle() || '';
+      if (detectedPlatform === 'jd' && /频控/i.test(settledTitle)) {
+        const durationMs = recordPlatformRateLimit('jd');
+        return {
+          ...(fallbackError as object),
+          ok: false,
+          rateLimited: true,
+          platform: 'jd',
+          error: `京东触发了临时访问频控（PC频控页），已自动冷却 ${Math.round(durationMs / 60_000)} 分钟避免加重限流。`,
+        } as T;
+      }
       if (settled) {
         try {
           const u = new URL(settled);
@@ -542,6 +698,14 @@ async function runExtractorOnUrl<T>(
         12_000
       );
       if (res && typeof res === 'object') {
+        const resObj = res as { ok?: boolean; rateLimited?: boolean };
+        if (detectedPlatform) {
+          if (resObj.rateLimited) {
+            recordPlatformRateLimit(detectedPlatform);
+          } else if (resObj.ok) {
+            recordPlatformSuccess(detectedPlatform);
+          }
+        }
         return {
           ...(res as object),
           ...(detectedPlatform ? { platform: detectedPlatform } : {}),
@@ -555,6 +719,9 @@ async function runExtractorOnUrl<T>(
         error: err instanceof Error ? err.message : String(err),
       } as T;
     } finally {
+      if (detectedPlatform) {
+        platformLastDoneAt.set(detectedPlatform, Date.now());
+      }
       if (!win.isDestroyed()) win.destroy();
     }
   });
@@ -578,10 +745,27 @@ export async function fetchDetailInBackgroundWindow(
   priceMasked?: boolean;
   error?: string;
 }> {
-  return runExtractorOnUrl(url, opts.parsersDir, 'priceLedgerExtractDetail()', {
+  const cacheKey = normalizeExtractorCacheKey('detail', url);
+  const cached = getCachedExtractorResult<{
+    ok: boolean;
+    price?: number | null;
+    title?: string;
+    shopName?: string;
+    skuLabel?: string;
+    skuGroups?: unknown[];
+    skuOptions?: unknown[];
+    imageUrl?: string;
+  }>(cacheKey);
+  if (cached) return cached;
+
+  const result = await runExtractorOnUrl(url, opts.parsersDir, 'priceLedgerExtractDetail()', {
     ok: false,
     error: '未能读取商品详情页价格',
   });
+  if (result.ok) {
+    setCachedExtractorResult(cacheKey, result, DETAIL_CACHE_TTL_MS);
+  }
+  return result;
 }
 
 export async function fetchSkusInBackgroundWindow(
@@ -598,12 +782,26 @@ export async function fetchSkusInBackgroundWindow(
   needsLogin?: boolean;
   error?: string;
 }> {
-  return runExtractorOnUrl(url, opts.parsersDir, 'priceLedgerExtractSkus()', {
+  const cacheKey = normalizeExtractorCacheKey('skus', url);
+  const cached = getCachedExtractorResult<{
+    ok: boolean;
+    groups: unknown[];
+    options: unknown[];
+    selectedLabel?: string;
+    price?: number | null;
+  }>(cacheKey);
+  if (cached) return cached;
+
+  const result = await runExtractorOnUrl(url, opts.parsersDir, 'priceLedgerExtractSkus()', {
     ok: false,
     groups: [],
     options: [],
     error: '未能读取商品页可选型号列表',
   });
+  if (result.ok) {
+    setCachedExtractorResult(cacheKey, result, SKUS_CACHE_TTL_MS);
+  }
+  return result;
 }
 
 export async function selectSkuInBackgroundWindow(
@@ -626,10 +824,28 @@ export async function selectSkuInBackgroundWindow(
   error?: string;
 }> {
   const call = `priceLedgerSelectSku(${JSON.stringify(params.selections ?? [])}, ${JSON.stringify(params.label ?? '')})`;
-  return runExtractorOnUrl(params.url, opts.parsersDir, call, {
+  const result = await runExtractorOnUrl<{
+    ok: boolean;
+    label?: string;
+    price?: number | null;
+    title?: string;
+    url?: string;
+    blocked?: boolean;
+    rateLimited?: boolean;
+    needsLogin?: boolean;
+    priceMasked?: boolean;
+    error?: string;
+  }>(params.url, opts.parsersDir, call, {
     ok: false,
     error: '切换商品型号失败',
   });
+  if (result.ok) {
+    extractorResultCache.delete(normalizeExtractorCacheKey('detail', params.url));
+    if (result.url) {
+      extractorResultCache.delete(normalizeExtractorCacheKey('detail', result.url));
+    }
+  }
+  return result;
 }
 
 /** 查询某个平台分区里是否已有登录 cookie（与 LOGIN_COOKIE_NAMES 对齐） */

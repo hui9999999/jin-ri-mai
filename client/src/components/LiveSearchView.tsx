@@ -176,7 +176,7 @@ export function LiveSearchView({
   const [mergeMode, setMergeMode] = useState<'new' | 'existing'>('new');
   const [targetGroupId, setTargetGroupId] = useState(groups[0]?.id ?? '');
   const [newGroupName, setNewGroupName] = useState(keyword);
-  const [syncDetail, setSyncDetail] = useState(true);
+  const [syncDetail, setSyncDetail] = useState(false);
   const [merging, setMerging] = useState(false);
   const [liveClockMs, setLiveClockMs] = useState(0);
   const [nowTick, setNowTick] = useState(() => Date.now());

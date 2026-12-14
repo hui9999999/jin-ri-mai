@@ -257,6 +257,28 @@ a {
   justify-content: center;
 }
 
+:root[data-desktop='1'] .sidenav-brand,
+:root[data-desktop='1'] .topbar-slim {
+  -webkit-app-region: drag;
+}
+
+:root[data-desktop='1'] .topbar-slim {
+  min-height: 52px;
+}
+
+:root[data-desktop='1'] .topbar-slim .omnibox-wrap,
+:root[data-desktop='1'] .topbar-slim button,
+:root[data-desktop='1'] .topbar-slim input,
+:root[data-desktop='1'] .topbar-slim a {
+  -webkit-app-region: no-drag;
+}
+
+@media (max-width: 1480px) {
+  :root[data-desktop='1'] .topbar-slim {
+    padding-right: 148px;
+  }
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -268,8 +290,8 @@ a {
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  background: var(--surface-inverted);
-  color: var(--ink-on-inverted);
+  background: var(--accent-deal);
+  color: var(--ink-on-accent);
   display: grid;
   place-items: center;
   font-weight: 700;

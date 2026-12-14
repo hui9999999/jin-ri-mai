@@ -90,13 +90,49 @@ export function resolveEffectiveMode(mode: ThemeMode): 'light' | 'dark' {
   return 'light';
 }
 
+const TITLEBAR_SYMBOL_COLORS: Record<'light' | 'dark', Record<ThemeAccent, string>> = {
+  light: {
+    emerald: '#14221C',
+    warm: '#261D15',
+    ocean: '#141E2E',
+    slate: '#18181B',
+    violet: '#1B1628',
+  },
+  dark: {
+    emerald: '#E8F0EC',
+    warm: '#F3ECE4',
+    ocean: '#E7EEF8',
+    slate: '#F2F2F5',
+    violet: '#EFEBF8',
+  },
+};
+
 export function applyThemeConfig(config: ThemeConfig, persist = true): 'light' | 'dark' {
   const effective = resolveEffectiveMode(config.mode);
+  const bridge =
+    typeof window !== 'undefined'
+      ? (
+          window as unknown as {
+            plDesktop?: {
+              isDesktop?: boolean;
+              setTitleBarTheme?: (p: { color: string; symbolColor: string }) => Promise<unknown>;
+            };
+          }
+        ).plDesktop
+      : undefined;
+
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
     root.dataset.theme = effective;
     root.dataset.accent = config.accent;
     root.style.colorScheme = effective;
+    if (bridge?.isDesktop) {
+      root.dataset.desktop = '1';
+    }
+  }
+  if (bridge?.setTitleBarTheme) {
+    const symbolColor = TITLEBAR_SYMBOL_COLORS[effective][config.accent];
+    void bridge.setTitleBarTheme({ color: '#00000000', symbolColor }).catch(() => {});
   }
   if (persist && typeof window !== 'undefined') {
     try {

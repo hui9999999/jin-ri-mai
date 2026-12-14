@@ -351,6 +351,30 @@ ipcMain.handle('pl:open-external', async (_event, raw: unknown) => {
   }
 });
 
+/** 同步 Windows 隐藏标题栏右上角控制按钮颜色，随应用深浅主题切换 */
+ipcMain.handle(
+  'pl:set-titlebar-theme',
+  (_event, payload: { color?: string; symbolColor?: string }) => {
+    if (
+      process.platform === 'win32' &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      typeof mainWindow.setTitleBarOverlay === 'function'
+    ) {
+      try {
+        mainWindow.setTitleBarOverlay({
+          color: payload?.color || '#00000000',
+          symbolColor: payload?.symbolColor || '#14221C',
+          height: 48,
+        });
+      } catch {
+        /* ignore */
+      }
+    }
+    return { ok: true };
+  }
+);
+
 async function shutdown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -569,6 +593,16 @@ function createMainWindow(): BrowserWindow {
     height: 840,
     title: '今日买',
     backgroundColor: '#f6f7f4',
+    ...(process.platform === 'win32'
+      ? {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: {
+            color: '#00000000',
+            symbolColor: '#14221C',
+            height: 48,
+          },
+        }
+      : {}),
     show: !SMOKE,
     webPreferences: {
       nodeIntegration: false,

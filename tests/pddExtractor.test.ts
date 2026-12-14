@@ -551,3 +551,43 @@ test('PDD backfillPddUrlsFromDom upgrades bare Layer 1 URL using DOM anchor href
     'https://mobile.yangkeduo.com/goods.html?goods_id=994499688242&_oak_rcto=DOM_TOKEN'
   );
 });
+
+test('priceLedgerExtractDetail detects JD PC频控页 and returns rateLimited=true', () => {
+  const sandbox: Record<string, unknown> = {
+    window: {},
+    document: {
+      title: 'PC频控页-京东商城',
+      body: {
+        innerText: '暂时无法展示该商品的信息，请稍后重试或反馈问题',
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    location: {
+      href: 'https://item.jd.com/100123456.html',
+      hostname: 'item.jd.com',
+    },
+    Array,
+    Object,
+    String,
+    Number,
+    Math,
+    JSON,
+    RegExp,
+    WeakSet,
+    parseFloat,
+    parseInt,
+    encodeURIComponent,
+  };
+
+  const context = vm.createContext(sandbox);
+  vm.runInContext(EXTRACTORS_CODE, context);
+  const res = vm.runInContext('priceLedgerExtractDetail()', context) as {
+    ok: boolean;
+    rateLimited?: boolean;
+    error?: string;
+  };
+  assert.equal(res.ok, false);
+  assert.equal(res.rateLimited, true);
+  assert.ok(res.error?.includes('频控'));
+});

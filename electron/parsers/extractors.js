@@ -946,11 +946,16 @@ async function priceLedgerExtractSearch(platform, options) {
       };
     }
 
-    if (platform === 'jd' && /访问频繁|访问过于频繁|导致无法搜索|当前访问人数过多|操作过于频繁/.test(bodyText)) {
+    var jdTitleStr = document.title || '';
+    if (
+      platform === 'jd' &&
+      (/频控/.test(jdTitleStr) ||
+        /访问频繁|访问过于频繁|导致无法搜索|当前访问人数过多|操作过于频繁|暂时无法展示该商品的信息/.test(bodyText))
+    ) {
       return {
         status: 'captcha',
         message:
-          '京东触发了临时访问频控（“由于访问频繁导致无法搜索”），已自动停止重试避免加重限流。请等待 1~3 分钟后再点「重试京东」；已开启的 15 分钟本地缓存可减少后续重复请求。',
+          '京东触发了临时访问频控（PC频控页 / 访问频繁），已自动停止重试避免加重限流。请等待 5 分钟后再点「重试京东」；已开启的 15 分钟本地缓存可减少后续重复请求。',
         items: [],
       };
     }
@@ -1047,8 +1052,13 @@ function priceLedgerExtractDetail() {
     if (/passport\.jd\.com|plogin\.m\.jd\.com|login\.taobao\.com|login\.html/.test(href) || /请先登录|扫码登录/.test(bodyTxt)) {
       return { ok: false, needsLogin: true, error: '目标商品页要求登录，请登录后重试。' };
     }
-    if (platform === 'jd' && /访问频繁|访问过于频繁|当前访问人数过多|操作过于频繁/.test(bodyTxt)) {
-      return { ok: false, rateLimited: true, error: '京东触发了临时访问频控，已停止重试，请 1~3 分钟后再试。' };
+    var jdPageTitle = document.title || '';
+    if (
+      platform === 'jd' &&
+      (/频控/.test(jdPageTitle) ||
+        /访问频繁|访问过于频繁|当前访问人数过多|操作过于频繁|暂时无法展示该商品的信息/.test(bodyTxt))
+    ) {
+      return { ok: false, rateLimited: true, error: '京东触发了临时访问频控（PC频控页），已自动进入冷却保护，请 5 分钟后再试。' };
     }
     if (platform === 'pdd' && /系统繁忙|请稍后再试|服务器开小差|操作太频繁/.test(bodyTxt)) {
       return { ok: false, rateLimited: true, error: '拼多多网页端提示“系统繁忙，请稍后再试”，请确认登录态或稍后再试。' };
@@ -1322,8 +1332,13 @@ async function priceLedgerExtractSkus() {
     if (/passport\.jd\.com|plogin\.m\.jd\.com|login\.taobao\.com|login\.html/.test(href) || /请先登录|扫码登录/.test(bodyTxt)) {
       return { ok: false, needsLogin: true, error: '目标商品页要求登录，请先在平台页面登录后重试。', groups: [], options: [] };
     }
-    if (platform === 'jd' && /访问频繁|访问过于频繁|当前访问人数过多|操作过于频繁/.test(bodyTxt)) {
-      return { ok: false, rateLimited: true, error: '京东触发了临时访问频控，已停止重试，请 1~3 分钟后再试。', groups: [], options: [] };
+    var jdSkuTitle = document.title || '';
+    if (
+      platform === 'jd' &&
+      (/频控/.test(jdSkuTitle) ||
+        /访问频繁|访问过于频繁|当前访问人数过多|操作过于频繁|暂时无法展示该商品的信息/.test(bodyTxt))
+    ) {
+      return { ok: false, rateLimited: true, error: '京东触发了临时访问频控（PC频控页），已自动进入冷却保护，请 5 分钟后再试。', groups: [], options: [] };
     }
     if (platform === 'pdd' && /系统繁忙|请稍后再试|服务器开小差|操作太频繁/.test(bodyTxt)) {
       return { ok: false, rateLimited: true, error: '拼多多网页端提示“系统繁忙，请稍后再试”，请确认登录态或稍后再试。', groups: [], options: [] };
@@ -1765,8 +1780,13 @@ async function priceLedgerSelectSku(selectionsInput, targetLabelInput) {
     if (/passport\.jd\.com|plogin\.m\.jd\.com|login\.taobao\.com|login\.html/.test(gateHref) || /请先登录|扫码登录/.test(gateBody)) {
       return { ok: false, needsLogin: true, error: '目标商品页要求登录，请先在平台页面登录后重试。' };
     }
-    if (gatePlat === 'jd' && /访问频繁|访问过于频繁|当前访问人数过多|操作过于频繁/.test(gateBody)) {
-      return { ok: false, rateLimited: true, error: '京东触发了临时访问频控，已停止重试，请稍后再试。' };
+    var jdSelTitle = document.title || '';
+    if (
+      gatePlat === 'jd' &&
+      (/频控/.test(jdSelTitle) ||
+        /访问频繁|访问过于频繁|当前访问人数过多|操作过于频繁|暂时无法展示该商品的信息/.test(gateBody))
+    ) {
+      return { ok: false, rateLimited: true, error: '京东触发了临时访问频控（PC频控页），已自动进入冷却保护，请 5 分钟后再试。' };
     }
     if (gatePlat === 'pdd' && /系统繁忙|请稍后再试|服务器开小差|操作太频繁/.test(gateBody)) {
       return { ok: false, rateLimited: true, error: '拼多多网页端提示“系统繁忙，请稍后再试”，请稍后再试。' };

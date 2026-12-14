@@ -26,10 +26,6 @@ interface OnboardingProps {
   onFinished?: () => void;
 }
 
-const LOGO_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0D7A5F"/><text x="32" y="46" text-anchor="middle" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="40" fill="#fff">今</text></svg>';
-const LOGO_DATA_URL = `data:image/svg+xml;utf8,${encodeURIComponent(LOGO_SVG)}`;
-
 const STEPS = [
   { label: '平台账号', icon: ShieldCheck },
   { label: '城市与桌面', icon: MapPin },
@@ -287,7 +283,9 @@ export function Onboarding({ forceOpenSeq = 0, onFinished }: OnboardingProps) {
       >
         <div className="onboard-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <img src={LOGO_DATA_URL} alt="今日买" width={30} height={30} />
+            <div className="brand-mark" style={{ width: 30, height: 30, fontSize: 15 }}>
+              今
+            </div>
             <div>
               <h2 style={{ margin: 0, fontSize: 17.5, color: 'var(--ink-primary)' }}>
                 欢迎使用今日买
